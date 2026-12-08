@@ -16,10 +16,6 @@
         "function": "logErrors"
       },
       {
-        "source": "/api/exchange-rates",
-        "function": "exchangeRates"
-      },
-      {
         "source": "**",
         "destination": "/index.html"
       }
@@ -66,7 +62,7 @@
         "headers": [
           {
             "key": "Content-Security-Policy",
-            "value": "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            "value": "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://open.er-api.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
           }
         ]
       }

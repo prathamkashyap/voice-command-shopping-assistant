@@ -31,15 +31,16 @@ describe('i18n & Currency', () => {
       setItem: (k, v) => store.set(k, v),
     };
     let fetchCount = 0;
-    const mockFetch = async () => {
+    let requestedUrl = '';
+    const mockFetch = async (url) => {
+      requestedUrl = url;
       fetchCount += 1;
       return {
         ok: true,
         json: async () => ({
-          date: '2026-12-08',
-          base: 'USD',
+          result: 'success',
+          base_code: 'USD',
           rates: { USD: 1, INR: 86.25, EUR: 0.94, GBP: 0.80, JPY: 154 },
-          source: 'open.er-api.com',
         }),
       };
     };
@@ -52,6 +53,7 @@ describe('i18n & Currency', () => {
         now: new Date('2026-12-08T10:00:00Z'),
       });
       assert.equal(fetchCount, 1);
+      assert.equal(requestedUrl, 'https://open.er-api.com/v6/latest/USD');
       assert.equal(first.rates.INR, 86.25);
       assert.equal(formatMoney(10, 'INR'), '₹862.50');
 

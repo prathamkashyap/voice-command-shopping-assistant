@@ -210,16 +210,18 @@ export async function refreshDailyExchangeRates({
     };
   }
   try {
-    const response = await fetchFn('/api/exchange-rates', { headers: { Accept: 'application/json' } });
+    const response = await fetchFn('https://open.er-api.com/v6/latest/USD', {
+      headers: { Accept: 'application/json' },
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
     if (payload?.rates) {
       applyExchangeRates(payload.rates);
       const record = {
-        date: payload.date || today,
-        base: payload.base || 'USD',
+        date: today,
+        base: 'USD',
         rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
-        source: payload.source || 'live',
+        source: 'open.er-api.com',
       };
       try {
         storage?.setItem(FX_CACHE_KEY, JSON.stringify(record));
