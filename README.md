@@ -1,6 +1,6 @@
 # Voice Command Shopping Assistant
 
-A voice-controlled shopping list web app built with vanilla JavaScript, the Web Speech API, and Firebase. The app can keep a list on the device and reopen offline after its first successful online load.
+A local-first, offline-capable voice shopping assistant PWA built with vanilla JavaScript (ES modules), the Web Speech API, IndexedDB, and Firebase ($0 Spark Plan).
 
 Live Demo: https://voice-shopping-assistant-app.web.app
 
@@ -8,26 +8,36 @@ Live Demo: https://voice-shopping-assistant-app.web.app
 
 ## Features
 
-- **Voice and Text Input:** Add, modify, remove, and search items using natural speech or typing. Supports multi-item commands (e.g., "add 2 bottles of milk and 3 apples").
-- **Local Storage:** Edit the list locally. The hosted app can synchronize with Firestore while open.
-- **Session Sync:** Firestore listeners receive updates for the same Firebase identity. The account list and its pending edits are saved together on the device before upload. When a device list exists, use **Device list** to open it separately. A reusable sign-in and a list import flow are planned.
-- **Recommendations:** Suggestions based on recently added items, seasonal items, and catalog alternatives.
-- **List Management:** Inline quantity steppers, checkbox item completion with strikethrough, estimated total cost, and category filters.
-- **PWA Support:** Installable on desktop and mobile with Service Worker caching for offline use.
-- **Text-to-Speech Feedback:** Optional audio confirmations using the Web SpeechSynthesis API.
-- **Export Options:** Copy list as plain text or Markdown, or share via native Web Share API.
-- **Dark/Light Mode:** Theme toggle with persistent user preferences.
+- **Voice & Text Studio:** Add, modify, remove, and search items using natural speech or typing, including mixed multi-item commands (e.g., `"add 2 bottles of milk and 3 apples"`).
+- **Phonetic & Hinglish NLU:** Client-side acoustic corrections (`hotels → bottles`, `pockets → packets`), Hinglish verbs/grocery vocabulary (`doodh`, `atta`, `chawal`, `jodo`, `hatao`), and `₹`/USD price filters (`"find apples under ₹50"`).
+- **Hands-Free Voice Mode & iOS Fallback:** Continuous listening with silence timeout, TTS pause/resume coordination, and automatic soft-restart fallback on iOS Safari where WebKit restricts continuous `SpeechRecognition`.
+- **Offline-First Sync & 6-Digit Pairing:** Durable per-account IndexedDB outbox (`SyncOutbox`), idempotent Firestore `syncReceipts`, bounded retry backoff, and a 6-digit cross-device pairing code (`PairingManager`) to share a list between phone and laptop without accounts. Use **Device list** (`?mode=local`) for purely local storage.
+- **4-Page Cobalt Workspace:**
+  - **Shopping Studio:** Voice/text input, quick demo grid, categorized list, inline quantity steppers, and live budget cap tracker.
+  - **Catalog & Deals:** Live basket summary bar, on-the-spot `− / qty / +` steppers, curated deals with `% OFF` badges, and organic/deals filters.
+  - **Budget & Insights:** KPI cards and category spend breakdown.
+  - **AI & Architecture:** Interactive NLU command tester (phonetic/Hinglish normalization + live AST output) and pipeline overview.
+- **Full EN/HI/TE/TA i18n & Live Daily FX Rates:** Instant UI translation across English, Hindi, Telugu, and Tamil, plus USD, INR (`₹`), EUR, GBP, and JPY conversion with daily `open.er-api.com` rate caching and unit-aware pricing (`g ↔ kg`, `ml ↔ L`, `pcs ↔ dozen`).
+- **Smart Recommendations:** Completion-based purchase history (`"You buy this often"` / `"Bought recently — reorder?"`), Indian seasonal produce, and dietary-safe substitutes.
+- **Accessible & Installable PWA:** Modal focus trapping and restoration, polite live-region announcements, keyboard shortcuts (`/`, `V`, `Esc`), network-first Service Worker shell updates with offline cache fallback, and text/Markdown/CSV export.
 
 ---
 
 ## Architecture
 
-The application is structured around a local-first pattern with a hybrid command parser:
+```text
+Voice / Text Input (Web Speech API + Text Fallback)
+        ↓
+Hybrid Intent Parser (Phonetic/Hinglish Normalizer → Deterministic Rules → Optional Cloud LLM)
+        ↓
+ShoppingList + ProductCatalog (Unit-Aware Pricing & Auto-Department Inference)
+        ↓
+SyncManager + IndexedDB SyncOutbox ←→ Firestore (syncReceipts + LWW + 6-Digit Pairing)
+        ↓
+Multi-Page UI + TTS + Recommendations + Daily FX Cache
+```
 
-1. **Input Layer:** Captures audio via Web Speech API or text from the input field.
-2. **Hybrid Parser:** Parses supported single and multi-item commands with local rules. The hosted app can submit unrecognized input to the optional Cloud Functions endpoint.
-3. **State Management (`ShoppingList`):** Applies edits locally before cloud synchronization.
-4. **Sync Layer (`SyncManager`):** Queues offline operations and merges updates with Firestore using Last-Write-Wins (LWW) timestamp resolution and soft deletes.
+See [APPROACH.md](APPROACH.md), [docs/sync-contract.md](docs/sync-contract.md), [docs/device-pairing.md](docs/device-pairing.md), and [docs/intent-contract.md](docs/intent-contract.md) for detailed contracts.
 
 ---
 
@@ -35,24 +45,20 @@ The application is structured around a local-first pattern with a hybrid command
 
 ### Prerequisites
 
-- Node.js 20 with npm for the current Functions runtime and CI setup
-- Java 21 or later for the Firestore emulator
+- Node.js 20+ with npm (CI runs Node 20; also verified locally on Node 26)
+- Java 21 or later for the Firebase Auth & Firestore emulators
 
 ### Running Locally
 
 ```bash
-# Clone the repository
 git clone https://github.com/prathamkashyap/voice-command-shopping-assistant.git
 cd voice-command-shopping-assistant
 
-# Install development dependencies
 npm ci
-
-# Start local static server (serves on http://localhost:3000)
 npm run dev
 ```
 
-The static server starts in local-only mode. It requires no Firebase login or provider key. Text commands work offline after the app caches its files. Microphone recognition depends on the browser and may require internet access.
+The static server starts in local-only mode at `http://localhost:3000` with zero Firebase login or API keys required.
 
 ### Running Tests
 
@@ -64,58 +70,67 @@ npx playwright install chromium --only-shell
 npm run test:local
 ```
 
-`npm test` runs the unit and asset checks and skips the emulator groups. `npm run test:integration` starts an isolated Firebase demo project and runs the Functions and Firestore tests. `npm run test:local` also runs browser checks under the Hosting emulator's headers. These checks use the local rules parser in Functions and require no paid provider keys.
+When modifying files in `public/`, regenerate the Service Worker precache manifest before committing:
 
-If another local service uses the default Functions port 5001, select an unused port with `SHOPPING_FUNCTIONS_PORT=5501 npm run test:local` (also supported by `test:integration` and `dev:functions`). The integration tests use the same port automatically.
-
-Run `npm run dev:functions` to start the same demo emulators for manual testing. Open `http://127.0.0.1:5055` for local-only browsing or append `?mode=emulator` to connect to local Auth and Firestore. The opt-in browser mode downloads the Firebase SDK from its CDN. When changing files inside `public/`, run `node scripts/update-precache.mjs` to update the offline release manifest.
+```bash
+node scripts/update-precache.mjs
+```
 
 ---
 
 ## Project Structure
 
-```
+```text
 .
 ├── public/
-│   ├── index.html              # App entry point
-│   ├── manifest.json           # Web app manifest
-│   ├── sw.js                   # Service Worker cache & offline strategies
-│   ├── css/
-│   │   └── styles.css          # Design tokens, layout, and theme styles
-│   ├── icons/                  # PWA and favicon assets
+│   ├── index.html                   # 4-page Cobalt workspace shell & modals
+│   ├── manifest.json                # Web app manifest
+│   ├── sw.js                        # Network-first shell SW with offline cache fallback
+│   ├── precache-manifest.js         # Generated asset manifest (update-precache.mjs)
+│   ├── css/styles.css               # Editorial Ink & Cobalt theme (zero gradients)
 │   ├── js/
-│   │   ├── app.js              # Application lifecycle and controller
-│   │   ├── ui.js               # Reactive DOM rendering and modal controls
-│   │   ├── shopping-list.js    # Local state model, undo history, and export helpers
-│   │   ├── sync-manager.js     # Firestore sync, conflict resolution, and offline queue
-│   │   ├── command-parser.js   # Deterministic regex NLP parser
-│   │   ├── hybrid-parser.js    # Rule and fallback parser router
-│   │   ├── llm-parser.js       # Client fallback and Cloud Function adapter
-│   │   ├── product-catalog.js  # Catalog search and fuzzy matching
-│   │   ├── recommendation-engine.js # Suggestion generation logic
-│   │   └── voice-recognition.js# Web Speech API wrapper with interim streaming
-│   └── data/
-│       └── products.json       # Product taxonomy dataset
-├── test/
-│   ├── command-parser.test.js  # Parser unit tests
-│   ├── intent-system.test.js   # Intent schema tests
-│   ├── shopping-list.test.js   # Shopping list and budget tests
-│   └── sync-manager.test.js    # Sync and conflict resolution tests
-├── firestore.rules             # Security rules for user-isolated data
-├── firebase.json               # Firebase hosting configuration
+│   │   ├── app.js                   # App orchestrator, voice/TTS coordination & diagnostics
+│   │   ├── ui.js                    # Multi-page DOM view, basket bar, focus trap & live regions
+│   │   ├── shopping-list.js         # List state, undo stack, unit-aware totals & exports
+│   │   ├── sync-manager.js          # Firestore realtime listener, receipts & retry backoff
+│   │   ├── sync-outbox.js           # Durable IndexedDB outbox & account projection
+│   │   ├── pairing-manager.js       # 6-digit cross-device pairing lifecycle
+│   │   ├── command-parser.js        # Phonetic/Hinglish normalizer & deterministic NLU
+│   │   ├── hybrid-parser.js         # Local-first parser router
+│   │   ├── llm-parser.js            # Mock LLM clause splitter & Cloud Function client
+│   │   ├── intent-schema.js         # Canonical intent validation
+│   │   ├── product-catalog.js       # Department inference, unit pricing, deals & substitutes
+│   │   ├── recommendation-engine.js # Completion-based history & deduplicated suggestions
+│   │   ├── voice-recognition.js     # State-hardened Web Speech wrapper + iOS fallback
+│   │   ├── i18n.js                  # EN/HI/TE/TA translations & daily FX rate cache
+│   │   ├── firebase-bootstrap.js    # Runtime mode & Firebase SDK initialization
+│   │   ├── icons.js                 # Accessible inline SVG icons
+│   │   └── error-tracker.js         # Privacy-aware client diagnostics
+│   └── data/products.json           # Product catalog dataset
+├── docs/                            # Sync, intent, and device-pairing contracts
+├── test/                            # Node test suites (unit, asset, FX, pairing, emulator)
+├── e2e/                             # Playwright CSP, offline & storage E2E tests
+├── firestore.rules                  # Owner/member isolation & immutable receipt rules
+├── firebase.json                    # Hosting headers, CSP & rewrites
 └── package.json
 ```
 
 ---
 
-## Firebase Configuration & Deployment
+## Known Limitations
 
-The local static app runs without paid external APIs. Optional cloud Functions and providers have separate deployment, billing, and credential requirements.
+- **Field-level conflict UI:** Firestore `syncReceipts` prevent duplicate replays and lost acknowledgments, while concurrent multi-device edits use item-level Last-Write-Wins (true field-level merge UI is future work).
+- **iOS Safari continuous mode:** WebKit restricts continuous `SpeechRecognition`, so hands-free mode falls back to soft auto-restart between utterances.
+- **Catalog scope:** `public/data/products.json` is a compact curated dataset (`38` items) with sample USD base prices converted via daily FX rates.
 
-To deploy static hosting:
+---
+
+## Deployment
+
+Static hosting and Firestore rules run on the **$0 Firebase Spark Plan**:
 
 ```bash
-firebase deploy --only hosting
+firebase deploy --only hosting,firestore:rules
 ```
 
 ---
