@@ -245,11 +245,18 @@ export class ShoppingList {
     if (!productCatalog || !productCatalog.products) return 0;
     let total = 0;
     for (const item of this.items) {
-      const product = item.productId 
-        ? productCatalog.getById(item.productId) 
-        : productCatalog.findBestMatch(item.name);
-      if (product && typeof product.price === 'number') {
-        total += product.price * (item.quantity || 1);
+      if (typeof productCatalog.estimateItemPrice === 'function') {
+        const estimated = productCatalog.estimateItemPrice(item);
+        if (typeof estimated === 'number') {
+          total += estimated;
+        }
+      } else {
+        const product = item.productId
+          ? productCatalog.getById(item.productId)
+          : productCatalog.findBestMatch(item.name);
+        if (product && typeof product.price === 'number') {
+          total += product.price * (item.quantity || 1);
+        }
       }
     }
     return Number(total.toFixed(2));

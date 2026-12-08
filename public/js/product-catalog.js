@@ -129,4 +129,51 @@ export class ProductCatalog {
     if (/\b(rice|flour|wheat|atta|sugar|salt|oil|dal|lentil|spice|turmeric|cumin|chili|pasta|oats|cereal|biscuit|snacks|chips)\b/.test(name)) return 'Pantry';
     return 'Other';
   }
+
+  parseMeasure(text) {
+    const match = String(text || '').trim().match(/^(\d+(?:\.\d+)?)\s*([a-z]+)$/i) ||
+      String(text || '').trim().match(/^(\d+(?:\.\d+)?)\s+([a-z]+)$/i);
+    if (!match) return null;
+    const value = parseFloat(match[1]);
+    const rawUnit = match[2].toLowerCase();
+    const map = {
+      g: { dim: 'mass', factor: 1 },
+      gram: { dim: 'mass', factor: 1 },
+      grams: { dim: 'mass', factor: 1 },
+      kg: { dim: 'mass', factor: 1000 },
+      kgs: { dim: 'mass', factor: 1000 },
+      kilogram: { dim: 'mass', factor: 1000 },
+      kilograms: { dim: 'mass', factor: 1000 },
+      ml: { dim: 'vol', factor: 1 },
+      milliliter: { dim: 'vol', factor: 1 },
+      milliliters: { dim: 'vol', factor: 1 },
+      l: { dim: 'vol', factor: 1000 },
+      liter: { dim: 'vol', factor: 1000 },
+      liters: { dim: 'vol', factor: 1000 },
+      litre: { dim: 'vol', factor: 1000 },
+      litres: { dim: 'vol', factor: 1000 },
+      pcs: { dim: 'count', factor: 1 },
+      piece: { dim: 'count', factor: 1 },
+      pieces: { dim: 'count', factor: 1 },
+      dozen: { dim: 'count', factor: 12 },
+    };
+    const info = map[rawUnit];
+    return info ? { value: value * info.factor, dim: info.dim } : null;
+  }
+
+  estimateItemPrice(item, product = null) {
+    const matched = product ||
+      (item?.productId ? this.getById(item.productId) : null) ||
+      this.findBestMatch(item?.name);
+    if (!matched || typeof matched.price !== 'number') return null;
+
+    const qty = Number(item?.quantity) || 1;
+    const itemMeasure = this.parseMeasure(`${qty} ${item?.unit || ''}`);
+    const packMeasure = this.parseMeasure(matched.size);
+
+    if (itemMeasure && packMeasure && itemMeasure.dim === packMeasure.dim && packMeasure.value > 0) {
+      return Number(((itemMeasure.value / packMeasure.value) * matched.price).toFixed(2));
+    }
+    return Number((matched.price * qty).toFixed(2));
+  }
 }

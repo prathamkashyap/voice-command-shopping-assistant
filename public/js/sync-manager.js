@@ -1,4 +1,5 @@
 import { SyncOutbox } from './sync-outbox.js';
+import { PairingManager, readPairedOwner, savePairedOwner } from './pairing-manager.js';
 
 const SYNC_STATE_KEY = 'voice_shopping_sync';
 const MAX_BATCH_SIZE = 400;
@@ -59,12 +60,14 @@ function remoteItem(snapshot) {
 }
 
 export class SyncManager {
-  constructor({ loadFirestore = importFirestore, loadAuth = importAuth, outbox = new SyncOutbox() } = {}) {
+  constructor({ loadFirestore = importFirestore, loadAuth = importAuth, outbox = new SyncOutbox(), pairingManager = null } = {}) {
     this.loadFirestore = loadFirestore;
     this.loadAuth = loadAuth;
     this.outbox = outbox;
+    this.pairingManager = pairingManager || new PairingManager({ loadFirestore });
     this.auth = null;
     this.db = null;
+    this.authUid = null;
     this.userId = null;
     this.enabled = false;
     this.syncInProgress = false;
@@ -165,13 +168,14 @@ export class SyncManager {
       const unsubscribe = onAuthStateChanged(this.auth, user => {
         if (signal.aborted) return;
         // Retire this sender before exposing another identity's list.
-        if (this.userId && user?.uid !== this.userId) {
+        if (this.authUid && user?.uid !== this.authUid) {
           onError(new Error('Sync identity changed'));
           return;
         }
         if (user) {
           clearTimeout(timer);
-          this.userId = user.uid;
+          this.authUid = user.uid;
+          this.userId = readPairedOwner(user.uid) || user.uid;
           resolve(user);
         } else if (!signingIn) {
           signingIn = true;
@@ -189,6 +193,7 @@ export class SyncManager {
     this.clearWriteRetry();
     this.stopRealtimeListener();
     this.enabled = false;
+    this.authUid = null;
     this.userId = null;
     this.listenerFailed = false;
     this.outboxFailed = false;
@@ -203,6 +208,40 @@ export class SyncManager {
 
   getUserId() {
     return this.userId;
+  }
+
+  getAuthUid() {
+    return this.authUid;
+  }
+
+  isPaired() {
+    return Boolean(this.authUid && this.userId && this.userId !== this.authUid);
+  }
+
+  async createPairingCode() {
+    return this.pairingManager.createCode({ db: this.db, authUid: this.authUid });
+  }
+
+  async cancelPairingCode() {
+    return this.pairingManager.cancelCode({ db: this.db });
+  }
+
+  async joinWithPairingCode(code) {
+    const result = await this.pairingManager.claimCode({
+      db: this.db,
+      authUid: this.authUid,
+      code,
+    });
+    savePairedOwner(this.authUid, result.ownerId);
+    await this.init(this.shoppingList);
+    return result;
+  }
+
+  async unpairDevice() {
+    const authUid = this.authUid;
+    const ownerId = this.userId;
+    await this.pairingManager.unpair({ db: this.db, authUid, ownerId });
+    await this.init(this.shoppingList);
   }
 
   isEnabled() {

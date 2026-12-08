@@ -25,6 +25,7 @@ class App {
     
     // Voice feedback & diagnostics state
     this.ttsEnabled = localStorage.getItem('voice_shopping_tts') !== 'false';
+    this.continuousVoice = localStorage.getItem('voice_shopping_continuous') === 'true';
     this.lastIntent = null;
     this.activeCategory = 'All';
     this.itemSearchQuery = '';
@@ -77,6 +78,8 @@ class App {
     this.ui.render();
     this.setupEventListeners();
     this.ui.updateTTSToggleUI(this.ttsEnabled);
+    this.voiceRecognition.setContinuous(this.continuousVoice);
+    this.ui.setContinuousVoiceUI(this.continuousVoice);
     if (new URLSearchParams(window.location.search).get('action') === 'add') {
       document.getElementById('textCommand')?.focus();
     }
@@ -152,15 +155,33 @@ class App {
     if (!this.ttsEnabled || !('speechSynthesis' in window) || !text) return;
     try {
       window.speechSynthesis.cancel();
+      const paused = this.voiceRecognition?.pauseForSpeech?.();
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.rate = 1.05;
       utterance.pitch = 1.0;
       const lang = document.getElementById('language')?.value || 'en-US';
       utterance.lang = lang;
+      this.ui.setStatus('speaking');
+      utterance.onend = () => {
+        this.ui.setStatus(this.voiceRecognition?.isListening ? 'listening' : 'idle');
+        if (paused) this.voiceRecognition?.resumeAfterSpeech?.();
+      };
+      utterance.onerror = () => {
+        this.ui.setStatus('idle');
+        if (paused) this.voiceRecognition?.resumeAfterSpeech?.();
+      };
       window.speechSynthesis.speak(utterance);
     } catch (e) {
       console.warn('TTS playback error:', e);
     }
+  }
+
+  toggleContinuousVoice() {
+    this.continuousVoice = !this.continuousVoice;
+    localStorage.setItem('voice_shopping_continuous', String(this.continuousVoice));
+    this.voiceRecognition.setContinuous(this.continuousVoice);
+    this.ui.setContinuousVoiceUI(this.continuousVoice);
+    this.ui.showToast(this.continuousVoice ? 'Hands-free listening enabled' : 'Single-turn listening enabled', 'info');
   }
 
   toggleTTS() {
@@ -235,17 +256,58 @@ class App {
         this.ui.renderTourStep();
       }
     });
-    // TTS toggle
+    // TTS & Hands-free toggles
     document.getElementById('ttsToggle')?.addEventListener('click', () => this.toggleTTS());
+    document.getElementById('continuousVoiceToggle')?.addEventListener('click', () => this.toggleContinuousVoice());
     // AI Inspector toggle
     document.getElementById('inspectorToggle')?.addEventListener('click', () => this.ui.toggleInspector());
-    // Architecture Modal toggle
+    // Architecture & Pair Modals
     document.getElementById('archModalToggle')?.addEventListener('click', () => this.ui.toggleArchModal(true));
+    document.getElementById('pairDeviceBtn')?.addEventListener('click', () => this.ui.togglePairModal(true));
     // Export Modal toggle
     document.getElementById('exportListBtn')?.addEventListener('click', () => this.ui.toggleExportModal(true));
     document.getElementById('closeInspector')?.addEventListener('click', () => this.ui.toggleInspector(false));
     document.getElementById('closeArchModal')?.addEventListener('click', () => this.ui.toggleArchModal(false));
     document.getElementById('closeExportModal')?.addEventListener('click', () => this.ui.toggleExportModal(false));
+    document.getElementById('closePairModal')?.addEventListener('click', () => this.ui.togglePairModal(false));
+    document.getElementById('generatePairCodeBtn')?.addEventListener('click', async () => {
+      try {
+        const res = await this.syncManager.createPairingCode();
+        this.ui.setPairingCodeState(res);
+        this.ui.showToast(`Pairing code ${res.code} ready`, 'success');
+      } catch (err) {
+        this.ui.showToast(err.message, 'warning');
+      }
+    });
+    document.getElementById('copyPairCodeBtn')?.addEventListener('click', async () => {
+      const code = document.getElementById('pairCodeDisplay')?.textContent?.trim();
+      if (code && /^\d{6}$/.test(code)) {
+        try {
+          await navigator.clipboard.writeText(code);
+          this.ui.showToast('Pairing code copied', 'success');
+        } catch {
+          this.ui.showToast('Copy failed — read code manually', 'warning');
+        }
+      }
+    });
+    document.getElementById('claimPairCodeBtn')?.addEventListener('click', async () => {
+      const input = document.getElementById('pairCodeInput');
+      try {
+        await this.syncManager.joinWithPairingCode(input?.value || '');
+        if (input) input.value = '';
+        this.ui.togglePairModal(false);
+        this.ui.render();
+        this.ui.showToast('Devices paired and synced!', 'success');
+      } catch (err) {
+        this.ui.showToast(err.message, 'error');
+      }
+    });
+    document.getElementById('unpairDeviceBtn')?.addEventListener('click', async () => {
+      await this.syncManager.unpairDevice();
+      this.ui.togglePairModal(false);
+      this.ui.render();
+      this.ui.showToast('Returned to your own list', 'info');
+    });
     document.getElementById('copyTextBtn')?.addEventListener('click', () => this.copyList('text'));
     document.getElementById('copyMarkdownBtn')?.addEventListener('click', () => this.copyList('markdown'));
     document.getElementById('shareListBtn')?.addEventListener('click', () => this.shareList());
@@ -281,6 +343,7 @@ class App {
         this.ui.toggleInspector(false);
         this.ui.toggleArchModal(false);
         this.ui.toggleExportModal(false);
+        this.ui.togglePairModal(false);
         this.ui.closeTour();
       }
     });

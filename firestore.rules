@@ -1,20 +1,49 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwnerOrMember(userId) {
+      return request.auth != null && (
+        request.auth.uid == userId ||
+        exists(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid))
+      );
+    }
+
     // Shopping list item documents live at users/{uid}/shoppingList/{itemId}.
-    // This also covers the optional shoppingList/meta document.
+    // Paired devices listed in users/{uid}/members/{memberUid} share access.
     match /users/{userId}/shoppingList/{itemId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if isOwnerOrMember(userId);
     }
 
     // Keep receipts immutable so a completed operation stays safe to replay.
     match /users/{userId}/syncReceipts/{operationId} {
-      allow read: if request.auth != null && request.auth.uid == userId;
-      allow create: if request.auth != null && request.auth.uid == userId
+      allow read: if isOwnerOrMember(userId);
+      allow create: if isOwnerOrMember(userId)
         && request.resource.data.keys().hasOnly(['version', 'committedAt'])
         && request.resource.data.version is int
         && request.resource.data.version == 1
         && request.resource.data.committedAt == request.time;
+    }
+
+    // Pairing membership records created via a valid 6-digit pairing code.
+    match /users/{userId}/members/{memberUid} {
+      allow read: if request.auth != null && (request.auth.uid == userId || request.auth.uid == memberUid);
+      allow create: if request.auth != null && request.auth.uid == memberUid
+        && request.resource.data.keys().hasOnly(['code', 'joinedAt'])
+        && request.resource.data.code is string
+        && exists(/databases/$(database)/documents/pairings/$(request.resource.data.code))
+        && get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.ownerId == userId;
+      allow delete: if request.auth != null && (request.auth.uid == userId || request.auth.uid == memberUid);
+    }
+
+    // Short-lived 6-digit pairing codes.
+    match /pairings/{code} {
+      allow read: if request.auth != null && code.matches('^[0-9]{6}$');
+      allow create: if request.auth != null
+        && code.matches('^[0-9]{6}$')
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.expiresAt is int;
+      allow update, delete: if request.auth != null
+        && (resource.data.ownerId == request.auth.uid || request.resource.data.claimedBy == request.auth.uid);
     }
 
     // Users can only access their own history

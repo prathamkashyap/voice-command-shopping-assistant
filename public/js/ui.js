@@ -240,10 +240,10 @@ export class UI {
     const matchedProduct = item.productId 
       ? this.app.productCatalog.getById(item.productId) 
       : this.app.productCatalog.findBestMatch(item.name);
-    
-    const priceText = matchedProduct && typeof matchedProduct.price === 'number' 
-      ? this.formatPrice(matchedProduct.price * item.quantity) 
-      : '';
+    const estimatedUsd = typeof this.app.productCatalog.estimateItemPrice === 'function'
+      ? this.app.productCatalog.estimateItemPrice(item, matchedProduct)
+      : (matchedProduct && typeof matchedProduct.price === 'number' ? matchedProduct.price * item.quantity : null);
+    const priceText = typeof estimatedUsd === 'number' ? this.formatPrice(estimatedUsd) : '';
 
     div.innerHTML = `
       <label class="item-checkbox-wrap">
@@ -457,6 +457,7 @@ export class UI {
       idle: 'Tap to speak',
       listening: 'Listening…',
       processing: 'Processing intent…',
+      speaking: label || 'Speaking…',
       success: label || 'Understood',
       error: label || "Didn't catch that"
     };
@@ -639,6 +640,51 @@ export class UI {
     
     modal.classList.toggle('open', isOpen);
     modal.setAttribute('aria-hidden', String(!isOpen));
+  }
+
+  setContinuousVoiceUI(enabled) {
+    const btn = document.getElementById('continuousVoiceToggle');
+    if (!btn) return;
+    btn.classList.toggle('active', Boolean(enabled));
+    btn.setAttribute('aria-pressed', String(Boolean(enabled)));
+  }
+
+  togglePairModal(isOpen) {
+    const modal = document.getElementById('pairModal');
+    if (!modal) return;
+    const shouldOpen = typeof isOpen === 'boolean' ? isOpen : !modal.classList.contains('open');
+    if (shouldOpen) {
+      const statusEl = document.getElementById('pairModeStatus');
+      const unpairSection = document.getElementById('unpairSection');
+      const syncEnabled = this.app.syncManager?.isEnabled?.();
+      const isPaired = this.app.syncManager?.isPaired?.();
+      if (statusEl) {
+        statusEl.textContent = !syncEnabled
+          ? 'Device pairing requires online cloud sync (unavailable in local-only mode).'
+          : isPaired
+            ? 'This device is currently synced to a shared shopping list.'
+            : 'Sync this shopping list between phone and laptop using a 6-digit code.';
+      }
+      if (unpairSection) {
+        unpairSection.hidden = !isPaired;
+      }
+    }
+    modal.classList.toggle('open', shouldOpen);
+    modal.setAttribute('aria-hidden', String(!shouldOpen));
+  }
+
+  setPairingCodeState({ code = '------', expiresAt = null } = {}) {
+    const display = document.getElementById('pairCodeDisplay');
+    const copyBtn = document.getElementById('copyPairCodeBtn');
+    const expiryEl = document.getElementById('pairCodeExpiry');
+    const hasCode = /^\d{6}$/.test(String(code));
+    if (display) display.textContent = hasCode ? String(code) : '------';
+    if (copyBtn) copyBtn.hidden = !hasCode;
+    if (expiryEl) {
+      expiryEl.textContent = hasCode && expiresAt
+        ? `Valid for 10 minutes (expires at ${new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+        : '';
+    }
   }
 
   showToast(message, type = 'info', undoCallback = null) {

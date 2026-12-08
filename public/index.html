@@ -100,6 +100,14 @@
             </svg>
           </button>
 
+          <button id="pairDeviceBtn" class="header-action-btn" title="Pair another device" aria-label="Pair another device">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="6" width="8" height="14" rx="1.5"/>
+              <rect x="14" y="4" width="8" height="16" rx="1.5"/>
+              <path d="M10 12h4"/>
+            </svg>
+          </button>
+
           <button id="themeToggle" class="header-action-btn" title="Toggle dark mode" aria-label="Toggle theme">
             <span class="theme-icon">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -178,10 +186,15 @@
               </div>
 
               <div class="voice-hero-copy">
-                <p class="mic-status" id="micStatus">
-                  <span class="status-dot" aria-hidden="true"></span>
-                  <span class="status-label" data-i18n="tapToSpeak">Tap to speak</span>
-                </p>
+                <div class="voice-status-bar">
+                  <p class="mic-status" id="micStatus">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span class="status-label" data-i18n="tapToSpeak">Tap to speak</span>
+                  </p>
+                  <button type="button" id="continuousVoiceToggle" class="btn btn-ghost btn-sm handsfree-btn" aria-pressed="false" title="Toggle hands-free continuous listening">
+                    <span>Hands-free</span>
+                  </button>
+                </div>
                 <div class="recognized-text" id="recognizedText" aria-live="polite"></div>
               </div>
             </div>
@@ -495,6 +508,38 @@
             <button id="copyCsvBtn" class="btn btn-ghost btn-sm">Copy CSV</button>
             <button id="downloadCsvBtn" class="btn btn-ghost btn-sm">Download CSV</button>
             <button id="shareListBtn" class="btn btn-ghost btn-sm">Native Share</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Cross-Device 6-Digit Pairing Modal -->
+    <div class="modal-backdrop" id="pairModal" aria-hidden="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3><svg class="modal-title-icon" aria-hidden="true"><use href="#icon-layers"/></svg> Pair Another Device</h3>
+          <button class="icon-btn" id="closePairModal" aria-label="Close modal"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <p class="page-subtitle" id="pairModeStatus">Sync this shopping list between phone and laptop using a 6-digit code.</p>
+          <div class="pair-section">
+            <h4>Share this list</h4>
+            <div class="pair-code-row">
+              <span id="pairCodeDisplay" class="pair-code-display">------</span>
+              <button type="button" id="generatePairCodeBtn" class="btn btn-primary btn-sm">Generate Code</button>
+              <button type="button" id="copyPairCodeBtn" class="btn btn-ghost btn-sm" hidden>Copy</button>
+            </div>
+            <p class="pair-expiry" id="pairCodeExpiry"></p>
+          </div>
+          <div class="pair-section">
+            <h4>Join another device's list</h4>
+            <div class="text-fallback-row">
+              <input type="text" id="pairCodeInput" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" aria-label="6-digit pairing code">
+              <button type="button" id="claimPairCodeBtn" class="btn btn-primary btn-sm">Join List</button>
+            </div>
+          </div>
+          <div class="pair-section" id="unpairSection" hidden>
+            <button type="button" id="unpairDeviceBtn" class="btn btn-ghost btn-sm">Leave Shared List</button>
           </div>
         </div>
       </div>
