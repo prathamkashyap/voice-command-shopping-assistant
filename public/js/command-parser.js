@@ -4,9 +4,9 @@ const QUANTITY_WORDS = {
   'a': 1, 'an': 1, 'couple': 2, 'few': 3, 'several': 4, 'dozen': 12
 };
 
-const UNITS = ['bottle', 'bottles', 'pack', 'packs', 'box', 'boxes', 'kg', 'kgs', 'kilogram', 'kilograms',
+const UNITS = ['bottle', 'bottles', 'packet', 'packets', 'pack', 'packs', 'box', 'boxes', 'kg', 'kgs', 'kilogram', 'kilograms',
   'g', 'gram', 'grams', 'l', 'liter', 'liters', 'litre', 'litres', 'ml', 'milliliter', 'milliliters',
-  'pcs', 'piece', 'pieces', 'dozen', 'unit', 'units', 'can', 'cans', 'jar', 'jars', 'bag', 'bags'];
+  'pcs', 'piece', 'pieces', 'dozen', 'unit', 'units', 'can', 'cans', 'jar', 'jars', 'bag', 'bags', 'carton', 'cartons'];
 
 // Longest units first so e.g. "kilograms" matches before "kg" would short-circuit it
 const UNIT_ALTERNATION = [...UNITS].sort((a, b) => b.length - a.length).join('|');
@@ -57,14 +57,50 @@ const DETECTION_ORDER = [
 ];
 
 const PRICE_PATTERNS = [
-  /(?:under|below|less than|cheaper than)\s*\$?(\d+(?:\.\d+)?)/i,
-  /\$(\d+(?:\.\d+)?)\s*(?:or less|max|maximum)/i,
-  /max(?:imum)?\s*(?:price\s*)?\$?(\d+(?:\.\d+)?)/i
+  /(?:under|below|less than|cheaper than)\s*(?:\$|₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)(?:\s*(?:rupees|rs\.?|inr))?/i,
+  /(?:\$|₹|rs\.?|inr)\s*(\d+(?:\.\d+)?)\s*(?:or less|max|maximum)/i,
+  /max(?:imum)?\s*(?:price\s*)?(?:\$|₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)/i
 ];
 
 const BRAND_PATTERN = /\b(?:brand|by)\s+(.+)$/i;
 
 const ORGANIC_PATTERN = /\b(organic|bio)\b/i;
+
+const PHONETIC_CORRECTIONS = [
+  [/^at\s+(?=\d+|a\b|an\b|one\b|two\b|three\b|four\b|five\b|[a-z]{3,})/i, 'add '],
+  [/^by\s+(?=[a-z]{3,})/i, 'buy '],
+  [/\bhotels\b/gi, 'bottles'],
+  [/\bpockets\b/gi, 'packets'],
+  [/\bboxers\b/gi, 'boxes'],
+  [/\bleaders\b/gi, 'liters'],
+  [/\bcartoons\b/gi, 'cartons'],
+];
+
+const HINGLISH_VOCAB = {
+  doodh: 'milk',
+  atta: 'wheat flour',
+  chawal: 'rice',
+  cheeni: 'sugar',
+  namak: 'salt',
+  tel: 'cooking oil',
+  aloo: 'potatoes',
+  pyaz: 'onions',
+  tamatar: 'tomatoes',
+  dahi: 'yogurt',
+  makkhan: 'butter',
+  anda: 'eggs',
+  ande: 'eggs',
+  roti: 'bread',
+  pav: 'bread',
+  seb: 'apples',
+  kela: 'bananas',
+  kele: 'bananas',
+  chai: 'tea',
+  koffee: 'coffee',
+  haldi: 'turmeric',
+  mirch: 'chili',
+  jeera: 'cumin',
+};
 
 // Only a wholly unrecognized request may be forwarded to the optional endpoint.
 // Invalid, incomplete, or ambiguous local commands must request clarification.
@@ -80,14 +116,31 @@ export class CommandParser {
     this.productCatalog = productCatalog;
   }
 
+  normalizeVoiceInput(text) {
+    let out = text.trim();
+    for (const [pattern, replacement] of PHONETIC_CORRECTIONS) {
+      out = out.replace(pattern, replacement);
+    }
+    out = out
+      .replace(/^(.+?)\s+(?:jodo|daalo|kharido|chahiye|lena hai)$/i, 'add $1')
+      .replace(/^(.+?)\s+(?:hatao|nikalo|mitao)$/i, 'remove $1')
+      .replace(/^(.+?)\s+(?:dhundo|dikhao|khojo)$/i, 'find $1');
+    out = out.replace(/\b([a-z]+)\b/gi, (word) => {
+      const mapped = HINGLISH_VOCAB[word.toLowerCase()];
+      return mapped || word;
+    });
+    return out;
+  }
+
   parseIntent(text) {
     if (typeof text !== 'string' || !text.trim() || text.length > 1000) {
       throw new Error('Enter a shopping command of up to 1,000 characters.');
     }
-    if (AMBIGUOUS.test(text.replace(/\bor less\b/gi, 'maximum'))) {
+    const normalized = this.normalizeVoiceInput(text);
+    if (AMBIGUOUS.test(normalized.replace(/\bor less\b/gi, 'maximum'))) {
       throw new Error('Please clarify the command or submit each action separately.');
     }
-    const clauses = text.trim().split(/,\s*and\b|,|\band\b/i).map(part => part.trim());
+    const clauses = normalized.split(/,\s*and\b|,|\band\b/i).map(part => part.trim());
     if (clauses.length > 32 || clauses.some(part => !part)) {
       throw new Error('Please specify an item for each action and limit the command to 32 items.');
     }

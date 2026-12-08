@@ -454,7 +454,7 @@ class App {
     const item = {
       id: crypto.randomUUID(),
       name: product?.name || parsed.item,
-      category: product?.category || 'Other',
+      category: product?.category || this.productCatalog.inferCategory(parsed.item),
       quantity: parsed.quantity || 1,
       unit: parsed.unit || (product?.size || 'pcs'),
       productId: product?.id,
@@ -462,7 +462,6 @@ class App {
     };
     
     this.shoppingList.add(item);
-    this.recommendationEngine.recordPurchase([item]);
     const message = `Added ${item.quantity} ${item.unit} of ${item.name}`;
     this.ui.showToast(message, 'success');
     this.updateSuggestions();
@@ -517,6 +516,14 @@ class App {
   toggleItemCompleted(id) {
     const item = this.shoppingList.toggleCompleted(id);
     if (item) {
+      if (item.completed) {
+        this._recordedCompletions ??= new Set();
+        if (!this._recordedCompletions.has(item.id)) {
+          this._recordedCompletions.add(item.id);
+          this.recommendationEngine.recordPurchase([item]);
+          this.updateSuggestions();
+        }
+      }
       this.ui.renderShoppingList();
     }
   }

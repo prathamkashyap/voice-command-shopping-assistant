@@ -10,7 +10,8 @@ export class ProductCatalog {
   }
 
   findBestMatch(query) {
-    const lowerQuery = query.toLowerCase();
+    const lowerQuery = String(query || '').trim().toLowerCase();
+    if (!lowerQuery) return null;
     
     let bestMatch = null;
     let bestScore = 0;
@@ -115,5 +116,17 @@ export class ProductCatalog {
 
   getById(id) {
     return this.products.find(p => p.id === id);
+  }
+
+  inferCategory(itemName) {
+    const name = String(itemName || '').toLowerCase();
+    if (/\b(milk|curd|yogurt|paneer|butter|cheese|ghee|cream)\b/.test(name)) return 'Dairy';
+    if (/\b(apple|apples|banana|bananas|tomato|tomatoes|onion|onions|potato|potatoes|spinach|orange|oranges|mango|watermelon|lemon|carrot|garlic|ginger)\b/.test(name)) return 'Produce';
+    if (/\b(bread|bun|buns|pav|croissant|cake|muffin|bagel|toast)\b/.test(name)) return 'Bakery';
+    if (/\b(tea|coffee|juice|soda|water|cola|drink|shake|lassi)\b/.test(name)) return 'Beverages';
+    if (/\b(chicken|fish|mutton|prawn|egg|eggs|meat|salmon|beef|pork)\b/.test(name)) return 'Meat';
+    if (/\b(soap|shampoo|toothpaste|brush|lotion|wash|sanitizer|detergent|tissue)\b/.test(name)) return 'Personal Care';
+    if (/\b(rice|flour|wheat|atta|sugar|salt|oil|dal|lentil|spice|turmeric|cumin|chili|pasta|oats|cereal|biscuit|snacks|chips)\b/.test(name)) return 'Pantry';
+    return 'Other';
   }
 }

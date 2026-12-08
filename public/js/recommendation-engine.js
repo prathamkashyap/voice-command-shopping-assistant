@@ -10,7 +10,8 @@ export class RecommendationEngine {
   loadHistory() {
     try {
       const stored = localStorage.getItem(HISTORY_KEY);
-      return stored ? JSON.parse(stored) : [];
+      const parsed = stored ? JSON.parse(stored) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -26,10 +27,11 @@ export class RecommendationEngine {
 
   recordPurchase(items) {
     for (const item of items) {
+      if (!item?.name) continue;
       this.history.push({
         name: item.name,
-        category: item.category,
-        productId: item.productId,
+        category: item.category || 'Other',
+        productId: item.productId ?? null,
         timestamp: Date.now()
       });
     }
@@ -40,17 +42,25 @@ export class RecommendationEngine {
     const suggestions = [];
     const currentItems = this.shoppingList.getAll();
     const currentNames = new Set(currentItems.map(i => i.name.toLowerCase()));
+    const seen = new Set();
+
+    const addSuggestion = (entry) => {
+      const key = (entry.product.name || '').toLowerCase();
+      if (!key || currentNames.has(key) || seen.has(key)) return;
+      seen.add(key);
+      suggestions.push(entry);
+    };
 
     const frequentItems = this.getFrequentItems();
     for (const item of frequentItems) {
       if (!currentNames.has(item.name.toLowerCase())) {
-        const product = this.productCatalog.getById(item.productId) || 
+        const product = this.productCatalog.getById(item.productId) ||
                        this.productCatalog.findBestMatch(item.name);
         if (product) {
-          suggestions.push({
+          addSuggestion({
             type: 'history',
             product,
-            reason: `You buy this often`
+            reason: item.count >= 2 ? 'You buy this often' : 'Bought recently — reorder?'
           });
         }
       }
@@ -58,20 +68,18 @@ export class RecommendationEngine {
 
     const seasonalItems = this.productCatalog.getSeasonal();
     for (const product of seasonalItems.slice(0, 2)) {
-      if (!currentNames.has(product.name.toLowerCase())) {
-        suggestions.push({
-          type: 'seasonal',
-          product,
-          reason: `In season now`
-        });
-      }
+      addSuggestion({
+        type: 'seasonal',
+        product,
+        reason: 'In season now'
+      });
     }
 
     for (const item of currentItems) {
       const substitutes = this.productCatalog.getSubstitutes(item.name);
       for (const sub of substitutes.slice(0, 1)) {
         if (!currentNames.has(sub.name.toLowerCase())) {
-          suggestions.push({
+          addSuggestion({
             type: 'substitute',
             product: sub,
             reason: `Alternative for ${item.name}`
