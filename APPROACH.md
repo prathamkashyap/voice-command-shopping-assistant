@@ -13,7 +13,7 @@ Hybrid Intent Parser (Phonetic/Hinglish Normalizer → Deterministic Rules → O
         ↓
 ShoppingList + ProductCatalog (Unit-Aware Pricing & Auto-Department Inference)
         ↓
-SyncManager + IndexedDB SyncOutbox  ←→  Firestore (syncReceipts + LWW + 6-Digit Pairing)
+SyncManager + IndexedDB SyncOutbox  ←→  Firestore (syncReceipts + LWW + 8-Char Pairing)
         ↓
 4-Page Cobalt UI + TTS + Smart Recommendations + Daily FX Cache
 ```
@@ -30,9 +30,9 @@ SyncManager + IndexedDB SyncOutbox  ←→  Firestore (syncReceipts + LWW + 6-Di
 - **Optional LLM Fallback (`llm-parser.js`):** Invoked only when local rules cannot classify an input.
 - **Hardened Voice Lifecycle (`voice-recognition.js`):** Explicit state machine (`idle`, `starting`, `listening`, `stopping`, `error`), silence timeout, TTS pause/resume coordination, and iOS Safari soft-restart fallback (`detectRestrictedContinuousVoice`).
 
-### 1.3 Cross-Device 6-Digit Pairing (Spark Plan)
+### 1.3 Cross-Device 8-Character Pairing (Spark Plan)
 - Implemented purely with Firebase Anonymous Auth and Firestore (`pairing-manager.js` + `firestore.rules`), requiring zero Cloud Functions.
-- Host generates a 10-minute 6-digit code in `pairings/{code}`; guest claims it, records membership in `users/{ownerId}/members/{guestUid}`, deletes the temporary code, and switches `SyncManager` to `users/{ownerId}/shoppingList`.
+- Host generates a 10-minute 8-character Base32 code (`^[2-9A-HJ-NP-Z]{8}$`) via `crypto.getRandomValues()` in `pairings/{code}`; guest claims it atomically via `runTransaction`, records membership in `users/{ownerId}/members/{guestUid}`, deletes the temporary code, and switches `SyncManager` to `users/{ownerId}/shoppingList`.
 - See [docs/device-pairing.md](docs/device-pairing.md) for security rules and edge cases.
 
 ---
@@ -59,7 +59,7 @@ SyncManager + IndexedDB SyncOutbox  ←→  Firestore (syncReceipts + LWW + 6-Di
 | **UI View** | `public/js/ui.js` | 4-page workspace, live catalog basket bar, modal focus traps, and live regions |
 | **Shopping State** | `public/js/shopping-list.js` | List state, undo stack, unit-aware totals, and text/Markdown/CSV exports |
 | **Sync & Outbox** | `public/js/sync-manager.js`, `sync-outbox.js` | Realtime listener, receipt transactions, retries, and IndexedDB persistence |
-| **Pairing Manager** | `public/js/pairing-manager.js` | 6-digit pairing code creation, claim validation, cleanup, and unpair |
+| **Pairing Manager** | `public/js/pairing-manager.js` | 8-char Web Crypto pairing code creation, atomic claim, revocation, and unpair |
 | **NLU & Schema** | `command-parser.js`, `hybrid-parser.js`, `llm-parser.js`, `intent-schema.js` | Phonetic/Hinglish normalization, rule parsing, and canonical intent contract |
 | **Catalog & Pricing** | `public/js/product-catalog.js` | Department inference, unit-aware pricing, curated deals, and dietary substitutes |
 | **Recommendations** | `public/js/recommendation-engine.js` | Completion-based purchase history, seasonal produce, and deduplicated suggestions |
@@ -72,4 +72,5 @@ SyncManager + IndexedDB SyncOutbox  ←→  Firestore (syncReceipts + LWW + 6-Di
 
 - **Field-level conflict UI:** Concurrent multi-device edits resolve via item-level Last-Write-Wins; true field-level merge UI remains future work.
 - **iOS Safari continuous mode:** WebKit restricts `continuous = true`, so hands-free mode uses soft auto-restart between utterances.
+- **Cloud Functions rate limiting & LLM gate:** Optional `parseIntent` is gated by `ENABLE_CLOUD_LLM === 'true'` and requires a Firebase ID token (`Authorization: Bearer <token>`). Sliding-window rate limits in `functions/index.js` (`rateBuckets`) are **instance-local** in memory—they reset on cold start and are not shared across concurrent instances. Use GCP/provider spending caps if Cloud LLM is enabled.
 - **Catalog expansion:** `public/data/products.json` can be expanded with additional regional staples and unit variants.

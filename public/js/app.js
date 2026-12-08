@@ -301,8 +301,9 @@ class App {
       }
     });
     document.getElementById('copyPairCodeBtn')?.addEventListener('click', async () => {
-      const code = document.getElementById('pairCodeDisplay')?.textContent?.trim();
-      if (code && /^\d{6}$/.test(code)) {
+      const raw = document.getElementById('pairCodeDisplay')?.textContent?.trim() || '';
+      const code = raw.toUpperCase().replace(/[\s-]+/g, '');
+      if (/^[2-9A-HJ-NP-Z]{8}$/.test(code)) {
         try {
           await navigator.clipboard.writeText(code);
           this.ui.showToast('Pairing code copied', 'success');

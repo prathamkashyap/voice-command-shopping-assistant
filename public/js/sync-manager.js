@@ -80,7 +80,7 @@ export class SyncManager {
     this.remoteItemIds = new Set();
     this.confirmedRemoteItems = new Map();
     this.session = null;
-    this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
     this.syncStatusCallbacks = [];
     this.syncStatus = this.isOnline ? 'local-only' : 'offline';
     

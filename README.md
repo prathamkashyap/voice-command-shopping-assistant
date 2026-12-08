@@ -11,7 +11,7 @@ Live Demo: https://voice-shopping-assistant-app.web.app
 - **Voice & Text Studio:** Add, modify, remove, and search items using natural speech or typing, including mixed multi-item commands (e.g., `"add 2 bottles of milk and 3 apples"`).
 - **Phonetic & Hinglish NLU:** Client-side acoustic corrections (`hotels → bottles`, `pockets → packets`), Hinglish verbs/grocery vocabulary (`doodh`, `atta`, `chawal`, `jodo`, `hatao`), and `₹`/USD price filters (`"find apples under ₹50"`).
 - **Hands-Free Voice Mode & iOS Fallback:** Continuous listening with silence timeout, TTS pause/resume coordination, and automatic soft-restart fallback on iOS Safari where WebKit restricts continuous `SpeechRecognition`.
-- **Offline-First Sync & 6-Digit Pairing:** Durable per-account IndexedDB outbox (`SyncOutbox`), idempotent Firestore `syncReceipts`, bounded retry backoff, and a 6-digit cross-device pairing code (`PairingManager`) to share a list between phone and laptop without accounts. Use **Device list** (`?mode=local`) for purely local storage.
+- **Offline-First Sync & 8-Char Pairing:** Durable per-account IndexedDB outbox (`SyncOutbox`), idempotent Firestore `syncReceipts`, bounded retry backoff, and an 8-character Web Crypto cross-device pairing code (`PairingManager`) to share a list between phone and laptop without accounts. Use **Device list** (`?mode=local`) for purely local storage.
 - **4-Page Cobalt Workspace:**
   - **Shopping Studio:** Voice/text input, quick demo grid, categorized list, inline quantity steppers, and live budget cap tracker.
   - **Catalog & Deals:** Live basket summary bar, on-the-spot `− / qty / +` steppers, curated deals with `% OFF` badges, and organic/deals filters.
@@ -32,7 +32,7 @@ Hybrid Intent Parser (Phonetic/Hinglish Normalizer → Deterministic Rules → O
         ↓
 ShoppingList + ProductCatalog (Unit-Aware Pricing & Auto-Department Inference)
         ↓
-SyncManager + IndexedDB SyncOutbox ←→ Firestore (syncReceipts + LWW + 6-Digit Pairing)
+SyncManager + IndexedDB SyncOutbox ←→ Firestore (syncReceipts + LWW + 8-Char Pairing)
         ↓
 Multi-Page UI + TTS + Recommendations + Daily FX Cache
 ```
@@ -94,7 +94,7 @@ node scripts/update-precache.mjs
 │   │   ├── shopping-list.js         # List state, undo stack, unit-aware totals & exports
 │   │   ├── sync-manager.js          # Firestore realtime listener, receipts & retry backoff
 │   │   ├── sync-outbox.js           # Durable IndexedDB outbox & account projection
-│   │   ├── pairing-manager.js       # 6-digit cross-device pairing lifecycle
+│   │   ├── pairing-manager.js       # 8-char Web Crypto cross-device pairing lifecycle
 │   │   ├── command-parser.js        # Phonetic/Hinglish normalizer & deterministic NLU
 │   │   ├── hybrid-parser.js         # Local-first parser router
 │   │   ├── llm-parser.js            # Mock LLM clause splitter & Cloud Function client
@@ -121,6 +121,7 @@ node scripts/update-precache.mjs
 
 - **Field-level conflict UI:** Firestore `syncReceipts` prevent duplicate replays and lost acknowledgments, while concurrent multi-device edits use item-level Last-Write-Wins (true field-level merge UI is future work).
 - **iOS Safari continuous mode:** WebKit restricts continuous `SpeechRecognition`, so hands-free mode falls back to soft auto-restart between utterances.
+- **Cloud Functions rate limiting & LLM gate:** Optional `parseIntent` is disabled by default (`ENABLE_CLOUD_LLM !== 'true'`, returning `503`) and requires a Firebase ID token (`Authorization: Bearer <token>`). The in-memory sliding-window rate limits in `functions/index.js` (`10/min` per caller, `20/min` per IP) are **instance-local**—they reset on cold starts and do not synchronize across concurrent instances. Configure GCP/provider billing caps before enabling Cloud LLM.
 - **Catalog scope:** `public/data/products.json` is a compact curated dataset (`38` items) with sample USD base prices converted via daily FX rates.
 
 ---

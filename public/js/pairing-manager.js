@@ -1,9 +1,46 @@
 const PAIRED_OWNER_PREFIX = 'voice_shopping_paired_owner_';
 const PAIRING_TTL_MS = 10 * 60 * 1000;
+const MAX_CREATE_ATTEMPTS = 5;
+const MAX_CLAIM_ATTEMPTS = 5;
+const CLAIM_COOLDOWN_MS = 60 * 1000;
+export const PAIRING_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const PAIRING_CODE_LENGTH = 8;
+export const PAIRING_CODE_PATTERN = /^[2-9A-HJ-NP-Z]{8}$/;
 
-export function generatePairingCode(randomFn = Math.random) {
-  const num = Math.floor(100000 + randomFn() * 900000);
-  return String(num).slice(0, 6);
+export function normalizePairingCode(code) {
+  return String(code || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+}
+
+export function formatPairingCode(code) {
+  const clean = normalizePairingCode(code);
+  if (!PAIRING_CODE_PATTERN.test(clean)) return String(code || '');
+  return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+}
+
+export function generatePairingCode(randomSource = null) {
+  const len = PAIRING_ALPHABET.length;
+  if (typeof randomSource === 'function') {
+    let out = '';
+    for (let i = 0; i < PAIRING_CODE_LENGTH; i += 1) {
+      const idx = Math.min(len - 1, Math.max(0, Math.floor(randomSource() * len)));
+      out += PAIRING_ALPHABET[idx];
+    }
+    return out;
+  }
+  const webCrypto = globalThis.crypto;
+  if (!webCrypto || typeof webCrypto.getRandomValues !== 'function') {
+    throw new Error('Secure random number generator unavailable.');
+  }
+  const maxUnbiased = Math.floor(256 / len) * len;
+  const buf = new Uint8Array(1);
+  let out = '';
+  while (out.length < PAIRING_CODE_LENGTH) {
+    webCrypto.getRandomValues(buf);
+    if (buf[0] < maxUnbiased) {
+      out += PAIRING_ALPHABET[buf[0] % len];
+    }
+  }
+  return out;
 }
 
 export function getPairedOwnerStorageKey(authUid) {
@@ -33,19 +70,32 @@ export function savePairedOwner(authUid, ownerId, storage = globalThis.localStor
 }
 
 export class PairingManager {
-  constructor({ loadFirestore, now = () => Date.now(), random = Math.random } = {}) {
+  constructor({ loadFirestore, now = () => Date.now(), random = null } = {}) {
     this.loadFirestore = loadFirestore;
     this.now = now;
     this.random = random;
     this.activeCode = null;
     this.activeExpiresAt = null;
+    this.failedClaimTimestamps = [];
+  }
+
+  _checkClaimThrottle() {
+    const cutoff = this.now() - CLAIM_COOLDOWN_MS;
+    this.failedClaimTimestamps = this.failedClaimTimestamps.filter((ts) => ts > cutoff);
+    if (this.failedClaimTimestamps.length >= MAX_CLAIM_ATTEMPTS) {
+      throw new Error('Too many pairing attempts. Please wait 60 seconds before trying again.');
+    }
+  }
+
+  _recordFailedClaim() {
+    this.failedClaimTimestamps.push(this.now());
   }
 
   async createCode({ db, authUid }) {
     if (!db || !authUid) {
       throw new Error('Cloud sync must be connected to generate a pairing code.');
     }
-    const { doc, setDoc, deleteDoc, serverTimestamp } = await this.loadFirestore();
+    const { doc, deleteDoc, runTransaction, serverTimestamp } = await this.loadFirestore();
 
     if (this.activeCode) {
       try {
@@ -53,20 +103,45 @@ export class PairingManager {
       } catch {
         // Ignore cleanup failures for expired/missing codes
       }
+      this.activeCode = null;
+      this.activeExpiresAt = null;
     }
 
-    const code = generatePairingCode(this.random);
-    const expiresAt = this.now() + PAIRING_TTL_MS;
-    await setDoc(doc(db, 'pairings', code), {
-      ownerId: authUid,
-      expiresAt,
-      claimedBy: null,
-      createdAt: serverTimestamp(),
-    });
+    for (let attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt += 1) {
+      const code = generatePairingCode(this.random);
+      const pairingRef = doc(db, 'pairings', code);
+      const expiresAt = this.now() + PAIRING_TTL_MS;
 
-    this.activeCode = code;
-    this.activeExpiresAt = expiresAt;
-    return { code, expiresAt };
+      const created = await runTransaction(db, async (transaction) => {
+        const existing = await transaction.get(pairingRef);
+        if (existing.exists()) {
+          const data = existing.data();
+          if (Number(data?.expiresAt) > this.now()) {
+            return false;
+          }
+          if (data?.ownerId === authUid) {
+            transaction.delete(pairingRef);
+          } else {
+            return false;
+          }
+        }
+        transaction.set(pairingRef, {
+          ownerId: authUid,
+          expiresAt,
+          claimedBy: null,
+          createdAt: serverTimestamp(),
+        });
+        return true;
+      });
+
+      if (created) {
+        this.activeCode = code;
+        this.activeExpiresAt = expiresAt;
+        return { code, expiresAt };
+      }
+    }
+
+    throw new Error('Could not allocate a unique pairing code. Please try again.');
   }
 
   async cancelCode({ db }) {
@@ -86,46 +161,78 @@ export class PairingManager {
     if (!db || !authUid) {
       throw new Error('Cloud sync must be connected to pair devices.');
     }
-    const cleanCode = String(code || '').trim();
-    if (!/^\d{6}$/.test(cleanCode)) {
-      throw new Error('Enter a valid 6-digit pairing code.');
+    this._checkClaimThrottle();
+
+    const cleanCode = normalizePairingCode(code);
+    if (!PAIRING_CODE_PATTERN.test(cleanCode)) {
+      this._recordFailedClaim();
+      throw new Error('Enter a valid 8-character pairing code.');
     }
 
-    const { doc, getDoc, setDoc, deleteDoc, serverTimestamp } = await this.loadFirestore();
+    const { doc, deleteDoc, runTransaction, serverTimestamp } = await this.loadFirestore();
     const pairingRef = doc(db, 'pairings', cleanCode);
-    const snap = await getDoc(pairingRef);
-    if (!snap.exists()) {
-      throw new Error('Pairing code not found or already used.');
-    }
 
-    const data = snap.data();
-    if (!data?.ownerId) {
-      throw new Error('Invalid pairing record.');
-    }
-    if (Number(data.expiresAt) <= this.now()) {
+    try {
+      const result = await runTransaction(db, async (transaction) => {
+        const snap = await transaction.get(pairingRef);
+        if (!snap.exists()) {
+          throw new Error('Pairing code not found or already used.');
+        }
+
+        const data = snap.data();
+        if (!data?.ownerId) {
+          throw new Error('Invalid pairing record.');
+        }
+        if (data.claimedBy) {
+          throw new Error('Pairing code already used.');
+        }
+        if (Number(data.expiresAt) <= this.now()) {
+          throw new Error('Pairing code expired. Generate a new code.');
+        }
+        if (data.ownerId === authUid) {
+          throw new Error('Cannot pair a device with itself.');
+        }
+
+        transaction.update(pairingRef, { claimedBy: authUid });
+        transaction.set(doc(db, 'users', data.ownerId, 'members', authUid), {
+          code: cleanCode,
+          joinedAt: serverTimestamp(),
+        });
+
+        return { ownerId: data.ownerId, code: cleanCode };
+      });
+
       try {
         await deleteDoc(pairingRef);
       } catch {
-        // Ignore cleanup errors
+        // Non-fatal if cleanup fails; claimedBy already prevents replay
       }
-      throw new Error('Pairing code expired. Generate a new code.');
-    }
-    if (data.ownerId === authUid) {
-      throw new Error('Cannot pair a device with itself.');
-    }
 
-    await setDoc(doc(db, 'users', data.ownerId, 'members', authUid), {
-      code: cleanCode,
-      joinedAt: serverTimestamp(),
+      this.failedClaimTimestamps = [];
+      return result;
+    } catch (error) {
+      this._recordFailedClaim();
+      throw error;
+    }
+  }
+
+  async listMembers({ db, authUid }) {
+    if (!db || !authUid) return [];
+    const { collection, getDocs } = await this.loadFirestore();
+    const snap = await getDocs(collection(db, 'users', authUid, 'members'));
+    const members = [];
+    snap.forEach((docSnap) => {
+      members.push({ uid: docSnap.id, ...docSnap.data() });
     });
+    return members;
+  }
 
-    try {
-      await deleteDoc(pairingRef);
-    } catch {
-      // Non-fatal if cleanup fails
+  async revokeMember({ db, authUid, memberUid }) {
+    if (!db || !authUid || !memberUid) {
+      throw new Error('Owner and member IDs are required to revoke access.');
     }
-
-    return { ownerId: data.ownerId, code: cleanCode };
+    const { doc, deleteDoc } = await this.loadFirestore();
+    await deleteDoc(doc(db, 'users', authUid, 'members', memberUid));
   }
 
   async unpair({ db, authUid, ownerId }) {
