@@ -1,17 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <defs>
-    <linearGradient id="tealBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0F766E" />
-      <stop offset="100%" stop-color="#0D9488" />
-    </linearGradient>
-    <linearGradient id="mintAccent" x1="20" y1="16" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#99F6E4" />
-      <stop offset="100%" stop-color="#FFFFFF" />
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#tealBg)" />
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0D9488" />
   <path d="M16 20h5l3.5 17.5a2.5 2.5 0 0 0 2.5 2h15.5a2.5 2.5 0 0 0 2.4-1.9L48 25H23" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-  <rect x="30" y="19" width="7" height="12" rx="3.5" fill="url(#mintAccent)" />
+  <rect x="30" y="19" width="7" height="12" rx="3.5" fill="#99F6E4" />
   <path d="M26.5 28a7 7 0 0 0 14 0" stroke="#99F6E4" stroke-width="2.5" stroke-linecap="round" />
   <circle cx="27" cy="46.5" r="2.75" fill="#FFFFFF" />
   <circle cx="42" cy="46.5" r="2.75" fill="#FFFFFF" />

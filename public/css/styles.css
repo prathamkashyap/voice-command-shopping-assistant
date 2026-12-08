@@ -7,7 +7,7 @@
 :root {
   /* Surfaces & Backgrounds */
   --bg: #FAF9F6;
-  --bg-gradient: radial-gradient(circle at 18% 0%, rgba(13, 148, 136, 0.08) 0%, transparent 62%);
+  --bg-gradient: none;
   --surface: #FFFFFF;
   --surface-muted: #F1F5F9;
   --surface-elevated: #FFFFFF;
@@ -46,7 +46,7 @@
 
 [data-theme="dark"] {
   --bg: #0A0D12;
-  --bg-gradient: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.15) 0%, transparent 70%);
+  --bg-gradient: none;
   --surface: #121721;
   --surface-muted: #0E131B;
   --surface-elevated: #1A2230;
@@ -1613,7 +1613,7 @@ body {
 }
 
 .mic-btn {
-  background: linear-gradient(145deg, var(--surface-muted), var(--surface));
+  background: var(--surface-muted);
 }
 
 .list-item {
@@ -1877,7 +1877,7 @@ body {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
+  background: transparent;
   transform: translateX(-100%);
   animation: progressShimmer 2.4s ease-in-out infinite;
 }
@@ -2009,4 +2009,82 @@ body {
 
 [data-theme="dark"] .btn-primary:hover {
   background: #E2E8F0;
+}
+
+/* ============ Architectural Accent & Spotlight Tour (Zero Gradients) ============ */
+.voice-section {
+  border-left: 3px solid var(--primary);
+}
+
+.tour-overlay[hidden] {
+  display: none !important;
+}
+
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+}
+
+.tour-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 13, 18, 0.72);
+}
+
+.tour-spotlight {
+  position: fixed;
+  border-radius: var(--radius);
+  border: 2px solid var(--primary);
+  box-shadow: 0 0 0 9999px rgba(10, 13, 18, 0.55);
+  pointer-events: none;
+  transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+}
+
+.tour-popover {
+  position: fixed;
+  width: min(350px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 310;
+}
+
+.tour-step-badge {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--primary);
+}
+
+.tour-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tour-desc {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.tour-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tour-actions {
+  display: flex;
+  gap: 6px;
 }

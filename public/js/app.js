@@ -198,6 +198,21 @@ class App {
 
     // Theme toggle
     document.getElementById('themeToggle')?.addEventListener('click', () => this.ui.toggleTheme());
+    document.getElementById('tourToggle')?.addEventListener('click', () => this.ui.openTour());
+    document.getElementById('tourCloseBtn')?.addEventListener('click', () => this.ui.closeTour());
+    document.getElementById('tourBackdrop')?.addEventListener('click', () => this.ui.closeTour());
+    document.getElementById('tourPrevBtn')?.addEventListener('click', () => {
+      this.ui._tourIndex = Math.max(0, (this.ui._tourIndex || 0) - 1);
+      this.ui.renderTourStep();
+    });
+    document.getElementById('tourNextBtn')?.addEventListener('click', () => {
+      const len = (this.ui._tourSteps || []).length;
+      if ((this.ui._tourIndex || 0) >= len - 1) this.ui.closeTour();
+      else {
+        this.ui._tourIndex += 1;
+        this.ui.renderTourStep();
+      }
+    });
     // TTS toggle
     document.getElementById('ttsToggle')?.addEventListener('click', () => this.toggleTTS());
     // AI Inspector toggle
@@ -244,6 +259,7 @@ class App {
         this.ui.toggleInspector(false);
         this.ui.toggleArchModal(false);
         this.ui.toggleExportModal(false);
+        this.ui.closeTour();
       }
     });
   }

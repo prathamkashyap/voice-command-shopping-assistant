@@ -508,6 +508,86 @@ export class UI {
     }
   }
 
+
+  openTour() {
+    const overlay = document.getElementById("tourOverlay");
+    if (!overlay) return;
+    this._tourSteps = [
+      {
+        selector: ".voice-section",
+        title: "Voice & Text Command Studio",
+        desc: "Tap the microphone to speak naturally, type multi-item commands, or tap a 1-click demo chip below."
+      },
+      {
+        selector: ".budget-summary-card",
+        title: "Live Total & Spending Cap",
+        desc: "Tracks your estimated cart total, checked-off progress, and optional budget cap with near-limit alerts."
+      },
+      {
+        selector: ".list-section",
+        title: "Categorized List & Recommendations",
+        desc: "Filter by category or keyword, adjust quantities, export to Markdown/CSV, and add smart suggestions."
+      },
+      {
+        selector: "#inspectorToggle",
+        title: "NLP & AI Intent Inspector",
+        desc: "Inspect how the local deterministic parser, mock clause splitter, or Cloud LLM classifies every command."
+      }
+    ];
+    this._tourIndex = 0;
+    this._tourPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = "hidden";
+    overlay.hidden = false;
+    this.renderTourStep();
+    document.getElementById("tourNextBtn")?.focus();
+  }
+
+  closeTour() {
+    const overlay = document.getElementById("tourOverlay");
+    if (!overlay || overlay.hidden) return;
+    overlay.hidden = true;
+    document.body.style.overflow = "";
+    this._tourPrevFocus?.focus();
+  }
+
+  renderTourStep() {
+    const steps = this._tourSteps || [];
+    const step = steps[this._tourIndex];
+    if (!step) return;
+    const badge = document.getElementById("tourStepBadge");
+    const title = document.getElementById("tourTitle");
+    const desc = document.getElementById("tourDesc");
+    const prevBtn = document.getElementById("tourPrevBtn");
+    const nextBtn = document.getElementById("tourNextBtn");
+    const spotlight = document.getElementById("tourSpotlight");
+    const popover = document.getElementById("tourPopover");
+
+    if (badge) badge.textContent = `Step ${this._tourIndex + 1} of ${steps.length}`;
+    if (title) title.textContent = step.title;
+    if (desc) desc.textContent = step.desc;
+    if (prevBtn) prevBtn.hidden = this._tourIndex === 0;
+    if (nextBtn) nextBtn.textContent = this._tourIndex >= steps.length - 1 ? "Finish" : "Next";
+
+    const target = document.querySelector(step.selector);
+    if (target && spotlight && popover) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      const r = target.getBoundingClientRect();
+      const pad = 6;
+      const top = Math.max(8, r.top - pad);
+      const left = Math.max(8, r.left - pad);
+      const width = Math.min(r.width + pad * 2, window.innerWidth - 16);
+      const height = r.height + pad * 2;
+      spotlight.style.top = `${top}px`;
+      spotlight.style.left = `${left}px`;
+      spotlight.style.width = `${width}px`;
+      spotlight.style.height = `${height}px`;
+      const popTop = top + height + 190 < window.innerHeight ? top + height + 12 : Math.max(16, top - 190);
+      const popLeft = Math.min(Math.max(16, left), Math.max(16, window.innerWidth - 366));
+      popover.style.top = `${popTop}px`;
+      popover.style.left = `${popLeft}px`;
+    }
+  }
+
   toggleInspector(isOpen) {
     const panel = document.getElementById('diagnosticsPanel');
     if (!panel) return;
