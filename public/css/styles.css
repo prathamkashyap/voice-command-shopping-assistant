@@ -6,8 +6,8 @@
 
 :root {
   /* Surfaces & Backgrounds */
-  --bg: #F8FAFC;
-  --bg-gradient: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.08) 0%, transparent 70%);
+  --bg: #FAF9F6;
+  --bg-gradient: radial-gradient(circle at 18% 0%, rgba(13, 148, 136, 0.08) 0%, transparent 62%);
   --surface: #FFFFFF;
   --surface-muted: #F1F5F9;
   --surface-elevated: #FFFFFF;
@@ -20,10 +20,10 @@
   --text-faint: #94A3B8;
 
   /* Brand / Primary */
-  --primary: #4F46E5;
-  --primary-hover: #4338CA;
-  --primary-light: #EEF2FF;
-  --primary-glow: rgba(79, 70, 229, 0.25);
+  --primary: #0D9488;
+  --primary-hover: #0F766E;
+  --primary-light: #CCFBF1;
+  --primary-glow: rgba(13, 148, 136, 0.24);
 
   /* Semantic Alerts */
   --success: #16A34A;
@@ -45,22 +45,22 @@
 }
 
 [data-theme="dark"] {
-  --bg: #0B0F19;
+  --bg: #0A0D12;
   --bg-gradient: radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.15) 0%, transparent 70%);
-  --surface: #1E293B;
-  --surface-muted: #131D2E;
-  --surface-elevated: #24334A;
-  --border: #334155;
+  --surface: #121721;
+  --surface-muted: #0E131B;
+  --surface-elevated: #1A2230;
+  --border: #232C3D;
   --border-strong: #475569;
 
   --text: #F8FAFC;
   --text-muted: #94A3B8;
   --text-faint: #64748B;
 
-  --primary: #6366F1;
-  --primary-hover: #818CF8;
-  --primary-light: rgba(99, 102, 241, 0.16);
-  --primary-glow: rgba(99, 102, 241, 0.35);
+  --primary: #2DD4BF;
+  --primary-hover: #5EEAD4;
+  --primary-light: rgba(45, 212, 191, 0.14);
+  --primary-glow: rgba(45, 212, 191, 0.28);
 
   --success: #22C55E;
   --success-light: rgba(34, 197, 94, 0.14);
@@ -1924,3 +1924,89 @@ body {
 
 [hidden] { display: none !important; }
 .icon-sprite { position: absolute; }
+
+/* ============ Nordic-Studio 2-Column Bento & Budget Cap ============ */
+.bento-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+@media (min-width: 880px) {
+  .app-layout {
+    max-width: 1040px;
+  }
+
+  .app-main {
+    display: grid;
+    grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
+  }
+
+  .bento-col--left {
+    position: sticky;
+    top: 84px;
+  }
+}
+
+.budget-cap-row {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.budget-cap-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.budget-cap-input {
+  width: 86px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.budget-cap-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.budget-remaining {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--success);
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-remaining.is-warning {
+  color: var(--warning);
+}
+
+.budget-remaining.is-over {
+  color: var(--error);
+}
+
+[data-theme="dark"] .btn-primary {
+  background: #F8FAFC;
+  color: #0A0D12;
+}
+
+[data-theme="dark"] .btn-primary:hover {
+  background: #E2E8F0;
+}

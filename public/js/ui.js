@@ -17,6 +17,8 @@ export class UI {
     
     // Portfolio elements
     this.budgetTotalEl = document.getElementById('budgetTotal');
+    this.budgetCapInputEl = document.getElementById('budgetCapInput');
+    this.budgetRemainingEl = document.getElementById('budgetRemaining');
     this.completedProgressEl = document.getElementById('completedProgress');
     this.completedLabelEl = document.getElementById('completedLabel');
     this.diagnosticsPanelEl = document.getElementById('diagnosticsPanel');
@@ -25,7 +27,30 @@ export class UI {
 
     this._statusResetTimer = null;
     this.initTheme();
+    this.initBudgetCap();
     this.initModalDismissal();
+  }
+
+  initBudgetCap() {
+    if (!this.budgetCapInputEl) return;
+    try {
+      const savedCap = localStorage.getItem('voice_shopping_budget_cap');
+      if (savedCap) {
+        this.budgetCapInputEl.value = savedCap;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    this.budgetCapInputEl.addEventListener('input', () => {
+      try {
+        const val = this.budgetCapInputEl.value.trim();
+        if (val) localStorage.setItem('voice_shopping_budget_cap', val);
+        else localStorage.removeItem('voice_shopping_budget_cap');
+      } catch {
+        // Ignore storage errors
+      }
+      this.updateCartSummary();
+    });
   }
 
   initModalDismissal() {
@@ -156,7 +181,26 @@ export class UI {
     const estimatedTotal = this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
 
     if (this.budgetTotalEl) {
-      this.budgetTotalEl.textContent = `$${estimatedTotal.toFixed(2)}`;
+      this.budgetTotalEl.textContent = `${estimatedTotal.toFixed(2)}`;
+    }
+
+    if (this.budgetRemainingEl) {
+      const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
+      this.budgetRemainingEl.classList.remove('is-warning', 'is-over');
+      if (Number.isFinite(rawCap) && rawCap > 0) {
+        const diff = rawCap - estimatedTotal;
+        if (diff < 0) {
+          this.budgetRemainingEl.textContent = `Over by ${Math.abs(diff).toFixed(2)}`;
+          this.budgetRemainingEl.classList.add('is-over');
+        } else {
+          this.budgetRemainingEl.textContent = `${diff.toFixed(2)} remaining`;
+          if (diff <= rawCap * 0.15) {
+            this.budgetRemainingEl.classList.add('is-warning');
+          }
+        }
+      } else {
+        this.budgetRemainingEl.textContent = 'No cap set';
+      }
     }
 
     if (this.completedLabelEl) {

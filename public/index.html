@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Voice Shopping Assistant • Zero-Cost Offline-First AI</title>
-  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+  <title>Voice Shopping Assistant • Offline-First Bento Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=2">
+  <link rel="shortcut icon" href="/icons/icon.svg?v=2">
   <link rel="stylesheet" href="/css/styles.css">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#4F46E5">
+  <meta name="theme-color" content="#0D9488">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Shopping Assistant">
@@ -98,6 +99,7 @@
     </header>
 
     <main class="app-main">
+      <div class="bento-col bento-col--left">
       <!-- Voice & NLP Input Card -->
       <section class="voice-section card" aria-label="Voice input">
         <div class="mic-wrap">
@@ -197,8 +199,17 @@
             </div>
           </div>
         </div>
+        <div class="budget-cap-row">
+          <label for="budgetCapInput" class="budget-cap-label">
+            <span>Budget Cap ($)</span>
+            <input type="number" id="budgetCapInput" class="budget-cap-input" min="0" step="1" placeholder="Optional" aria-label="Optional shopping budget cap">
+          </label>
+          <span class="budget-remaining" id="budgetRemaining">No cap set</span>
+        </div>
       </section>
+      </div>
 
+      <div class="bento-col bento-col--right">
       <!-- Shopping List Section -->
       <section class="list-section card" aria-label="Shopping list">
         <div class="section-header">
@@ -275,6 +286,7 @@
         </div>
         <div class="search-results" id="searchResults"></div>
       </section>
+      </div>
     </main>
 
     <!-- AI Intent Diagnostics Drawer / Inspector -->
