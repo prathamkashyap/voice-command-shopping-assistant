@@ -760,7 +760,23 @@ export class UI {
     } catch {
       // Ignore storage errors
     }
+    this.updateFxBadge();
     this.render();
+  }
+
+  updateFxBadge(fxMeta = null) {
+    if (fxMeta) this._fxMeta = fxMeta;
+    const el = document.getElementById('fxRateNote');
+    if (!el) return;
+    const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
+    if (cfg.code === 'USD') {
+      el.textContent = '';
+      return;
+    }
+    const sourceLabel = this._fxMeta?.source === 'open.er-api.com'
+      ? `Live ${this._fxMeta.date}`
+      : `Daily rate (${this._fxMeta?.date || 'cached'})`;
+    el.textContent = `1 USD = ${cfg.symbol}${cfg.rate.toFixed(cfg.decimals)} • ${sourceLabel}`;
   }
 
   setPage(pageName) {

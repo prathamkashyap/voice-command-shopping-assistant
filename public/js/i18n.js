@@ -159,3 +159,82 @@ export function translate(key, lang = 'en-US') {
   const dict = TRANSLATIONS[lang] || TRANSLATIONS['en-US'];
   return dict[key] || TRANSLATIONS['en-US'][key] || key;
 }
+
+const FX_CACHE_KEY = 'voice_shopping_fx_rates';
+
+export function getTodayKey(now = new Date()) {
+  return now.toISOString().slice(0, 10);
+}
+
+export function applyExchangeRates(rates = {}) {
+  for (const [code, cfg] of Object.entries(CURRENCIES)) {
+    const next = Number(rates?.[code]);
+    if (Number.isFinite(next) && next > 0) {
+      cfg.rate = next;
+    }
+  }
+}
+
+export function loadCachedExchangeRates(storage = globalThis.localStorage) {
+  try {
+    const raw = storage?.getItem(FX_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.rates) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshDailyExchangeRates({
+  runtimeMode = 'local',
+  fetchFn = globalThis.fetch,
+  storage = globalThis.localStorage,
+  now = new Date(),
+} = {}) {
+  const today = getTodayKey(now);
+  const cached = loadCachedExchangeRates(storage);
+  if (cached?.rates) {
+    applyExchangeRates(cached.rates);
+  }
+  if (cached?.date === today && cached?.source === 'open.er-api.com') {
+    return { ...cached, cached: true };
+  }
+  if (runtimeMode !== 'cloud' || typeof fetchFn !== 'function') {
+    return cached || {
+      date: today,
+      base: 'USD',
+      rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
+      source: 'built-in',
+    };
+  }
+  try {
+    const response = await fetchFn('/api/exchange-rates', { headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload?.rates) {
+      applyExchangeRates(payload.rates);
+      const record = {
+        date: payload.date || today,
+        base: payload.base || 'USD',
+        rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
+        source: payload.source || 'live',
+      };
+      try {
+        storage?.setItem(FX_CACHE_KEY, JSON.stringify(record));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return record;
+    }
+  } catch {
+    // Keep cached or built-in fallback rates when offline
+  }
+  return cached || {
+    date: today,
+    base: 'USD',
+    rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
+    source: 'built-in',
+  };
+}

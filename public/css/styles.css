@@ -846,6 +846,17 @@ body {
 .budget-remaining.is-warning { color: var(--warning); }
 .budget-remaining.is-over { color: var(--error); }
 
+.fx-rate-note {
+  margin-top: 6px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.fx-rate-note:empty {
+  display: none;
+}
+
 /* ============ Shopping List Section ============ */
 
 .list-section,

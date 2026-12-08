@@ -6,6 +6,7 @@ import { RecommendationEngine } from './recommendation-engine.js';
 import { UI } from './ui.js';
 import { syncManager } from './sync-manager.js';
 import { getRuntimeMode, initializeFirebase } from './firebase-bootstrap.js';
+import { refreshDailyExchangeRates } from './i18n.js';
 
 class App {
   constructor() {
@@ -83,6 +84,10 @@ class App {
     if (this.runtimeMode === 'cloud') {
       this.initErrorTracking().catch(error => console.warn('Diagnostics unavailable:', error.message));
     }
+    refreshDailyExchangeRates({ runtimeMode: this.runtimeMode }).then((fx) => {
+      this.ui.updateFxBadge(fx);
+      this.ui.render();
+    });
     this.initializeSync();
   }
 

@@ -16,6 +16,10 @@
         "function": "logErrors"
       },
       {
+        "source": "/api/exchange-rates",
+        "function": "exchangeRates"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

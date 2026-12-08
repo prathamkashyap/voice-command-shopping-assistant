@@ -300,3 +300,76 @@ exports.logErrors = onRequest(
     return res.status(204).end();
   }
 );
+
+const FALLBACK_EXCHANGE_RATES = {
+  USD: 1,
+  INR: 84.5,
+  EUR: 0.92,
+  GBP: 0.79,
+  JPY: 152,
+};
+
+exports.exchangeRates = onRequest(
+  {
+    cors: true,
+    maxInstances: 5,
+    timeoutSeconds: 8,
+    invoker: 'public'
+  },
+  async (req, res) => {
+    if (req.method !== 'GET') {
+      return res.status(405).json({ error: 'METHOD_NOT_ALLOWED', message: 'Use GET' });
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const mockMode = process.env.FUNCTIONS_EMULATOR === 'true' || process.env.MOCK_LLM === 'true';
+
+    if (mockMode) {
+      res.set('Cache-Control', 'public, max-age=3600');
+      return res.json({
+        date: today,
+        base: 'USD',
+        rates: FALLBACK_EXCHANGE_RATES,
+        source: 'mock'
+      });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const upstream = await fetch('https://open.er-api.com/v6/latest/USD', {
+        signal: controller.signal
+      });
+      if (!upstream.ok) {
+        throw new Error(`Upstream HTTP ${upstream.status}`);
+      }
+      const payload = await upstream.json();
+      const raw = payload?.rates || {};
+      const rates = {
+        USD: 1,
+        INR: Number.isFinite(raw.INR) && raw.INR > 0 ? raw.INR : FALLBACK_EXCHANGE_RATES.INR,
+        EUR: Number.isFinite(raw.EUR) && raw.EUR > 0 ? raw.EUR : FALLBACK_EXCHANGE_RATES.EUR,
+        GBP: Number.isFinite(raw.GBP) && raw.GBP > 0 ? raw.GBP : FALLBACK_EXCHANGE_RATES.GBP,
+        JPY: Number.isFinite(raw.JPY) && raw.JPY > 0 ? raw.JPY : FALLBACK_EXCHANGE_RATES.JPY,
+      };
+      res.set('Cache-Control', 'public, max-age=3600');
+      return res.json({
+        date: today,
+        base: 'USD',
+        rates,
+        source: 'open.er-api.com'
+      });
+    } catch (error) {
+      logger.warn({ event: 'exchange_rates_fallback', error: error.message });
+      res.set('Cache-Control', 'public, max-age=300');
+      return res.json({
+        date: today,
+        base: 'USD',
+        rates: FALLBACK_EXCHANGE_RATES,
+        source: 'fallback'
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+);

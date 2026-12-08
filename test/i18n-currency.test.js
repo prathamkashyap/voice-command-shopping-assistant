@@ -1,6 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURRENCIES, formatMoney, translate } from '../public/js/i18n.js';
+import {
+  CURRENCIES,
+  applyExchangeRates,
+  formatMoney,
+  refreshDailyExchangeRates,
+  translate,
+} from '../public/js/i18n.js';
 
 describe('i18n & Currency', () => {
   it('formats USD and INR cleanly', () => {
@@ -16,5 +22,49 @@ describe('i18n & Currency', () => {
     assert.equal(translate('shoppingListTitle', 'te-IN'), 'షాపింగ్ జాబితా');
     assert.equal(translate('shoppingListTitle', 'ta-IN'), 'ஷாப்பிங் பட்டியல்');
     assert.equal(translate('shoppingListTitle', 'xx-XX'), 'Shopping List');
+  });
+
+  it('fetches and caches daily exchange rates in cloud mode without re-fetching same day', async () => {
+    const store = new Map();
+    const storage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    };
+    let fetchCount = 0;
+    const mockFetch = async () => {
+      fetchCount += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          date: '2026-12-08',
+          base: 'USD',
+          rates: { USD: 1, INR: 86.25, EUR: 0.94, GBP: 0.80, JPY: 154 },
+          source: 'open.er-api.com',
+        }),
+      };
+    };
+
+    try {
+      const first = await refreshDailyExchangeRates({
+        runtimeMode: 'cloud',
+        fetchFn: mockFetch,
+        storage,
+        now: new Date('2026-12-08T10:00:00Z'),
+      });
+      assert.equal(fetchCount, 1);
+      assert.equal(first.rates.INR, 86.25);
+      assert.equal(formatMoney(10, 'INR'), '₹862.50');
+
+      const second = await refreshDailyExchangeRates({
+        runtimeMode: 'cloud',
+        fetchFn: mockFetch,
+        storage,
+        now: new Date('2026-12-08T18:00:00Z'),
+      });
+      assert.equal(fetchCount, 1);
+      assert.equal(second.cached, true);
+    } finally {
+      applyExchangeRates({ USD: 1, INR: 84.5, EUR: 0.92, GBP: 0.79, JPY: 152 });
+    }
   });
 });

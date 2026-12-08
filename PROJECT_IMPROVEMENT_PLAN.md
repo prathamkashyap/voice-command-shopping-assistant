@@ -596,3 +596,29 @@ Model-role sources and Firebase/Web API references are linked beside the claims 
 Start with **Devin T01**, **Astra T05/T11**, and **Luna T21/T32** in isolated scopes. Give **Sol T02/T03** once the smoke-test harness is available. Give **Terra the read-only browser acceptance pass**, then T16 after shell repairs. Give **Flash T20** after the completion-event interface is stable, with its fixtures prepared earlier if useful.
 
 The first milestone is a shopping assistant that preserves user intent and data across errors, reloads and reconnects. Subsequent work should build on that verified behavior.
+
+---
+
+## 14. Phase 2 & 3 Enhancement Roadmap (Reference Synthesis — 8 December 2026)
+
+Following the completion of core reliability & UI milestones (CSP-strict `index.html`, literal-text DOM rendering, IndexedDB `SyncOutbox` with bounded retries, complete `precache-manifest.js`, 4-page Cobalt workspace shell, EN/HI/TE/TA UI translation, and same-origin daily `/api/exchange-rates` conversion), the next enhancement waves selectively adopt high-ROI capabilities from two reference implementations—[vartiwa/voice_assistant-unthinkable](https://github.com/vartiwa/voice_assistant-unthinkable) and [KushagraBhargava26/VoiceCart-AI-Shopping-assistant](https://github.com/KushagraBhargava26/VoiceCart-AI-Shopping-assistant)—without abandoning the lightweight, offline-first Vanilla JS + Firebase PWA architecture.
+
+### Completed Baseline Milestones (Verified in CI)
+- **Reliability & Security (T01–T04, T06, T18, T32)**: Strict `style-src 'self'` / `script-src 'self'` CSP, literal DOM text construction, IndexedDB `SyncOutbox` + bounded retry backoff, Playwright hosting-header E2E suite, and deterministic PWA precache verification.
+- **Multi-Page Studio & Localization**: 4-page Editorial Ink & Cobalt workspace (`Shopping Studio`, `Catalog & Deals`, `Budget & Insights`, `AI & Architecture`), EN/HI/TE/TA UI translation (`public/js/i18n.js`), and multi-currency formatting (`USD`, `INR`, `EUR`, `GBP`, `JPY`).
+- **T38 — Live Daily FX Rates (Implemented)**: Same-origin `/api/exchange-rates` Cloud Function (`open.er-api.com` with `4s` timeout and fallback), daily `localStorage` cache (`voice_shopping_fx_rates`), and automatic startup refresh with zero third-party browser requests.
+
+### Prioritized Phase 2 Backlog (High-ROI Vanilla JS Upgrades)
+
+| ID | Priority | Task | Scope & Concrete Deliverables |
+| --- | --- | --- | --- |
+| **T33** | P1 | **Multilingual & Phonetic NLU Upgrade** | Add Hindi/Hinglish/Tamil/Telugu grocery vocabulary (`atta`, `doodh`, `paneer`, `sabzi`, `chawal`, `tel`, `namak`), lightweight Soundex + Jaro-Winkler acoustic correction for common speech-to-text mishearings (`"hotels" -> "bottles"`, `"pockets" -> "packets"`), and prefix/suffix quantity extraction (`"2 packets milk"` and `"milk 2 packets"`). Keep Cloud LLM strictly as fallback. |
+| **T34** | P1 | **Indian Catalog Expansion, Auto-Departments & GST** | Expand `public/data/products.json` with Indian staples, local brands, and metric units (`kg`, `litre`, `pack`, `dozen`). Auto-assign departments (`Produce`, `Dairy`, `Bakery`, `Pantry`, `Beverages`, `Personal Care`) for custom/unlisted items. Add optional GST (0% / 5% / 12% / 18%) breakdown on the Budget & Insights page and natural voice price filters (`"find snacks under 50"`). |
+| **T35** | P1 | **Purchase History, 1-Click Reorder & Dietary Substitutes** | Record item completion events (`completed: true`)—not raw additions—into purchase history. Surface `"Usually bought every X days"` reorder alerts, add a dedicated Purchase History + 1-Click Reorder section in `Catalog & Deals`, and replace generic substitutes with dietary-safe Indian alternatives (e.g., Almond Milk, Jaggery, Multigrain Atta). |
+| **T36** | P2 | **6-Digit Cross-Device Pairing Code** | Keep frictionless anonymous Firebase Auth, and add a short-lived 6-digit pairing code flow (backed by a TTL Firestore pairing doc) so a user can transfer or link a shopping list between phone and laptop without creating an account. |
+| **T37** | P2 | **Hands-Free Continuous Listening & Command Feed** | Add optional continuous-listening toggle with silence timeout, live interim transcript indicator, and a compact assistant command/reply feed inside `Shopping Studio`. |
+
+### Phase 3 (Optional Future Expansion)
+- Optional Google/Email account linking for permanent multi-device recovery (`T24`).
+- Real-time local grocery/Mandi price feed integration where regional APIs are available.
+- Multi-list & household sharing with explicit role/revocation rules (`T30`).
