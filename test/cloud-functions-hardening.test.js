@@ -173,6 +173,7 @@ describe('Cloud Function & ErrorTracker Hardening', () => {
       assert.equal(tracker.queue.length, 1, 'queue must not be cleared when sendBeacon returns false');
     } finally {
       if (prevNav) Object.defineProperty(globalThis, 'navigator', prevNav);
+      else delete globalThis.navigator;
     }
   });
 });
