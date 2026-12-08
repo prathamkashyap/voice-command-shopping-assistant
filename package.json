@@ -27,5 +27,10 @@
     "firebase-tools": "15.28.1",
     "globals": "16.5.0",
     "serve": "^14.2.0"
+  },
+  "allowScripts": {
+    "fsevents@2.3.3": true,
+    "re2@1.27.2": true,
+    "protobufjs@7.6.6": true
   }
 }
