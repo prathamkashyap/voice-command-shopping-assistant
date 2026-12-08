@@ -11,43 +11,46 @@ export class ErrorTracker {
     this.sessionId = this.generateSessionId();
     this.userId = null;
     this.appVersion = '1.0.0';
-    
-    this.init();
+
+    if (options.autoInit !== false) {
+      this.init();
+    }
   }
 
   init() {
-    // Load queued errors from localStorage
     this.loadQueue();
-    
-    // Capture unhandled errors
-    window.addEventListener('error', (event) => {
-      this.captureException(event.error, {
-        type: 'unhandled_error',
-        filename: event.filename,
-        lineno: event.lineno,
-        colno: event.colno
-      });
-    });
 
-    // Capture unhandled promise rejections
-    window.addEventListener('unhandledrejection', (event) => {
-      this.captureException(event.reason, {
-        type: 'unhandled_rejection'
+    if (typeof window !== 'undefined') {
+      window.addEventListener('error', (event) => {
+        this.captureException(event.error, {
+          type: 'unhandled_error',
+          filename: event.filename,
+          lineno: event.lineno,
+          colno: event.colno
+        });
       });
-    });
 
-    // Periodic flush
+      window.addEventListener('unhandledrejection', (event) => {
+        this.captureException(event.reason, {
+          type: 'unhandled_rejection'
+        });
+      });
+
+      window.addEventListener('beforeunload', () => this.flush(true));
+    }
+
     this.flushTimer = setInterval(() => this.flush(), FLUSH_INTERVAL);
-    
-    // Flush on page unload
-    window.addEventListener('beforeunload', () => this.flush(true));
-    
-    // Flush on visibility change (tab hidden)
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        this.flush();
-      }
-    });
+    if (typeof this.flushTimer?.unref === 'function') {
+      this.flushTimer.unref();
+    }
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          this.flush();
+        }
+      });
+    }
   }
 
   generateSessionId() {
@@ -61,6 +64,10 @@ export class ErrorTracker {
   captureException(error, context = {}) {
     if (!this.enabled) return;
 
+    const safeUrl = typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
+
     const errorData = {
       id: 'err_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9),
       timestamp: Date.now(),
@@ -72,30 +79,31 @@ export class ErrorTracker {
       name: error?.name || 'Error',
       context: {
         ...context,
-        url: window.location.href,
-        userAgent: navigator.userAgent,
+        url: safeUrl,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
         viewport: {
-          width: window.innerWidth,
-          height: window.innerHeight
+          width: typeof window !== 'undefined' ? window.innerWidth : 0,
+          height: typeof window !== 'undefined' ? window.innerHeight : 0
         }
       }
     };
 
     this.queue.push(errorData);
-    
-    // Trim queue if too large
+
     if (this.queue.length > MAX_QUEUE_SIZE) {
       this.queue = this.queue.slice(-MAX_QUEUE_SIZE);
     }
 
     this.saveQueue();
-    
-    // Also log to console for debugging
     console.error('[ErrorTracker]', errorData.message, errorData);
   }
 
   captureMessage(message, level = 'info', context = {}) {
     if (!this.enabled) return;
+
+    const safeUrl = typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : '';
 
     const logData = {
       id: 'log_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9),
@@ -106,27 +114,26 @@ export class ErrorTracker {
       message,
       context: {
         ...context,
-        url: window.location.href
+        url: safeUrl
       }
     };
 
     this.queue.push(logData);
-    
+
     if (this.queue.length > MAX_QUEUE_SIZE) {
       this.queue = this.queue.slice(-MAX_QUEUE_SIZE);
     }
 
     this.saveQueue();
-    
-    // Log to console based on level
     console[level](`[ErrorTracker]`, message, context);
   }
 
   loadQueue() {
     try {
-      const stored = localStorage.getItem(ERROR_QUEUE_KEY);
+      const stored = globalThis.localStorage?.getItem(ERROR_QUEUE_KEY);
       if (stored) {
-        this.queue = JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        this.queue = Array.isArray(parsed) ? parsed : [];
       }
     } catch (e) {
       console.warn('[ErrorTracker] Failed to load queue:', e);
@@ -136,7 +143,7 @@ export class ErrorTracker {
 
   saveQueue() {
     try {
-      localStorage.setItem(ERROR_QUEUE_KEY, JSON.stringify(this.queue));
+      globalThis.localStorage?.setItem(ERROR_QUEUE_KEY, JSON.stringify(this.queue));
     } catch (e) {
       console.warn('[ErrorTracker] Failed to save queue:', e);
     }
@@ -146,40 +153,39 @@ export class ErrorTracker {
     if (!this.enabled || this.queue.length === 0) return;
 
     const payload = [...this.queue];
-    this.queue = [];
-    this.saveQueue();
-
-    if (!this.enabled) return;
+    const body = JSON.stringify({
+      errors: payload,
+      sessionId: this.sessionId,
+      userId: this.userId
+    });
 
     try {
-      if (sync && navigator.sendBeacon) {
-        // Use sendBeacon for reliable delivery on page unload
-        navigator.sendBeacon(this.endpoint, JSON.stringify({
-          errors: payload,
-          sessionId: this.sessionId,
-          userId: this.userId
-        }));
+      if (sync && typeof navigator !== 'undefined' && navigator.sendBeacon) {
+        const blob = typeof Blob !== 'undefined'
+          ? new Blob([body], { type: 'application/json' })
+          : body;
+        const sent = navigator.sendBeacon(this.endpoint, blob);
+        if (!sent) {
+          throw new Error('sendBeacon returned false');
+        }
+        this.queue = this.queue.slice(payload.length);
+        this.saveQueue();
       } else {
         const response = await fetch(this.endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify({
-            errors: payload,
-            sessionId: this.sessionId,
-            userId: this.userId
-          })
+          body
         });
         if (!response.ok) {
           throw new Error(`Error reporting endpoint returned ${response.status}`);
         }
+        this.queue = this.queue.slice(payload.length);
+        this.saveQueue();
       }
     } catch (error) {
       console.warn('[ErrorTracker] Flush failed:', error);
-      // Re-queue on failure
-      this.queue.unshift(...payload);
-      this.saveQueue();
     }
   }
 
@@ -191,13 +197,11 @@ export class ErrorTracker {
   }
 }
 
-// Global error tracker instance
 export const errorTracker = new ErrorTracker({
-  endpoint: '/api/errors', // Will need a Firebase Function to receive these
+  endpoint: '/api/errors',
   enabled: true
 });
 
-// Convenience methods
 export function captureException(error, context) {
   errorTracker.captureException(error, context);
 }

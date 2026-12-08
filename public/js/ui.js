@@ -714,7 +714,7 @@ export class UI {
           ? 'Device pairing requires online cloud sync (unavailable in local-only mode).'
           : isPaired
             ? 'This device is currently synced to a shared shopping list.'
-            : 'Sync this shopping list between phone and laptop using a 6-digit code.';
+            : 'Sync this shopping list between phone and laptop using an 8-character code.';
       }
       if (unpairSection) {
         unpairSection.hidden = !isPaired;
@@ -723,12 +723,13 @@ export class UI {
     this._setModalVisibility(modal, shouldOpen, '#generatePairCodeBtn');
   }
 
-  setPairingCodeState({ code = '------', expiresAt = null } = {}) {
+  setPairingCodeState({ code = '', expiresAt = null } = {}) {
     const display = document.getElementById('pairCodeDisplay');
     const copyBtn = document.getElementById('copyPairCodeBtn');
     const expiryEl = document.getElementById('pairCodeExpiry');
-    const hasCode = /^\d{6}$/.test(String(code));
-    if (display) display.textContent = hasCode ? String(code) : '------';
+    const clean = String(code || '').trim().toUpperCase().replace(/[\s-]+/g, '');
+    const hasCode = /^[2-9A-HJ-NP-Z]{8}$/.test(clean);
+    if (display) display.textContent = hasCode ? `${clean.slice(0, 4)}-${clean.slice(4)}` : '---- ----';
     if (copyBtn) copyBtn.hidden = !hasCode;
     if (expiryEl) {
       expiryEl.textContent = hasCode && expiresAt

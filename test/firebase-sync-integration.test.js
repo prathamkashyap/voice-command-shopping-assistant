@@ -280,9 +280,9 @@ test('receipts are owner-scoped, immutable and schema-validated, including atomi
   assert.equal((await firestore.getDocFromServer(item)).exists(), false, 'a rejected receipt must roll back its item write');
 });
 
-test('6-digit pairing creates membership, enforces isOwnerOrMember rules, and revokes on unpair', { skip, timeout: 25000 }, async t => {
+test('8-char pairing creates membership, blocks list enumeration, enforces rules, and revokes on unpair', { skip, timeout: 25000 }, async t => {
   const { owner, db, otherDb, signedOutDb } = await createReceiptSessions(t);
-  const { PairingManager, readPairedOwner, savePairedOwner } = await import('../public/js/pairing-manager.js');
+  const { PairingManager, PAIRING_CODE_PATTERN, readPairedOwner, savePairedOwner } = await import('../public/js/pairing-manager.js');
   const guestAuth = getAuth(otherDb.app);
   const guestUid = guestAuth.currentUser.uid;
 
@@ -290,7 +290,12 @@ test('6-digit pairing creates membership, enforces isOwnerOrMember rules, and re
   const guestPairing = new PairingManager({ loadFirestore: async () => firestore });
 
   const { code } = await hostPairing.createCode({ db, authUid: owner });
-  assert.match(code, /^[0-9]{6}$/);
+  assert.match(code, PAIRING_CODE_PATTERN);
+
+  await assert.rejects(
+    firestore.getDocs(firestore.collection(otherDb, 'pairings')),
+    { code: 'permission-denied' }
+  );
 
   await assert.rejects(
     () => hostPairing.claimCode({ db, authUid: owner, code }),
@@ -319,6 +324,17 @@ test('6-digit pairing creates membership, enforces isOwnerOrMember rules, and re
     { code: 'permission-denied' }
   );
 
+  // Reject creating an already-expired pairing code
+  await assert.rejects(
+    firestore.setDoc(firestore.doc(db, 'pairings', 'ABCD2345'), {
+      ownerId: owner,
+      expiresAt: Date.now() - 1000,
+      claimedBy: null,
+      createdAt: firestore.serverTimestamp(),
+    }),
+    { code: 'permission-denied' }
+  );
+
   const mem = new Map();
   const storage = {
     getItem: (k) => mem.get(k) ?? null,
@@ -330,7 +346,7 @@ test('6-digit pairing creates membership, enforces isOwnerOrMember rules, and re
   savePairedOwner(guestUid, null, storage);
   assert.equal(readPairedOwner(guestUid, storage), null);
 
-  await guestPairing.unpair({ db: otherDb, authUid: guestUid, ownerId: owner });
+  await hostPairing.revokeMember({ db, authUid: owner, memberUid: guestUid });
   await assert.rejects(
     firestore.getDocFromServer(sharedItem),
     { code: 'permission-denied' }

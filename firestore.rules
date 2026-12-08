@@ -24,29 +24,49 @@ service cloud.firestore {
         && request.resource.data.committedAt == request.time;
     }
 
-    // Pairing membership records created via a valid 6-digit pairing code.
+    // Pairing membership records created via a valid, unexpired 8-char pairing code.
     match /users/{userId}/members/{memberUid} {
       allow read: if request.auth != null && (request.auth.uid == userId || request.auth.uid == memberUid);
       allow create: if request.auth != null && request.auth.uid == memberUid
+        && userId != memberUid
         && request.resource.data.keys().hasOnly(['code', 'joinedAt'])
         && request.resource.data.code is string
+        && request.resource.data.code.matches('^[2-9A-HJ-NP-Z]{8}$')
+        && request.resource.data.joinedAt == request.time
         && exists(/databases/$(database)/documents/pairings/$(request.resource.data.code))
-        && get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.ownerId == userId;
+        && get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.ownerId == userId
+        && get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.expiresAt > request.time.toMillis()
+        && (
+          get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.claimedBy == null ||
+          get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.claimedBy == request.auth.uid
+        );
+      allow update: if false;
       allow delete: if request.auth != null && (request.auth.uid == userId || request.auth.uid == memberUid);
     }
 
-    // Short-lived 6-digit pairing codes.
+    // Short-lived 8-char pairing codes: allow single-doc get only (deny collection list).
     match /pairings/{code} {
-      allow read: if request.auth != null && code.matches('^[0-9]{6}$');
+      allow get: if request.auth != null && code.matches('^[2-9A-HJ-NP-Z]{8}$');
+      allow list: if false;
       allow create: if request.auth != null
-        && code.matches('^[0-9]{6}$')
+        && code.matches('^[2-9A-HJ-NP-Z]{8}$')
+        && request.resource.data.keys().hasOnly(['ownerId', 'expiresAt', 'claimedBy', 'createdAt'])
         && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.expiresAt is int;
+        && request.resource.data.claimedBy == null
+        && request.resource.data.expiresAt is int
+        && request.resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.expiresAt <= request.time.toMillis() + 600000
+        && request.resource.data.createdAt == request.time;
       allow update: if request.auth != null
-        && (resource.data.ownerId == request.auth.uid || request.resource.data.claimedBy == request.auth.uid);
+        && resource.data.claimedBy == null
+        && resource.data.ownerId != request.auth.uid
+        && resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy'])
+        && request.resource.data.claimedBy == request.auth.uid;
       allow delete: if request.auth != null
         && (
           resource.data.ownerId == request.auth.uid ||
+          resource.data.claimedBy == request.auth.uid ||
           exists(/databases/$(database)/documents/users/$(resource.data.ownerId)/members/$(request.auth.uid))
         );
     }

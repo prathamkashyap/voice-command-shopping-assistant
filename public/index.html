@@ -556,11 +556,11 @@
           <button class="icon-btn" id="closePairModal" aria-label="Close modal"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
         </div>
         <div class="modal-body">
-          <p class="page-subtitle" id="pairModeStatus">Sync this shopping list between phone and laptop using a 6-digit code.</p>
+          <p class="page-subtitle" id="pairModeStatus">Sync this shopping list between phone and laptop using an 8-character code.</p>
           <div class="pair-section">
             <h4>Share this list</h4>
             <div class="pair-code-row">
-              <span id="pairCodeDisplay" class="pair-code-display">------</span>
+              <span id="pairCodeDisplay" class="pair-code-display">---- ----</span>
               <button type="button" id="generatePairCodeBtn" class="btn btn-primary btn-sm">Generate Code</button>
               <button type="button" id="copyPairCodeBtn" class="btn btn-ghost btn-sm" hidden>Copy</button>
             </div>
@@ -569,7 +569,7 @@
           <div class="pair-section">
             <h4>Join another device's list</h4>
             <div class="text-fallback-row">
-              <input type="text" id="pairCodeInput" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" aria-label="6-digit pairing code">
+              <input type="text" id="pairCodeInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="Enter 8-char code (e.g. ABCD-EFGH)" aria-label="8-character pairing code">
               <button type="button" id="claimPairCodeBtn" class="btn btn-primary btn-sm">Join List</button>
             </div>
           </div>
