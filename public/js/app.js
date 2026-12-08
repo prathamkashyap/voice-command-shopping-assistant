@@ -237,9 +237,30 @@ class App {
       this.ui.catalogSearch = e.target.value.trim();
       this.ui.renderCatalogPage();
     });
+    document.getElementById('catalogDealsOnly')?.addEventListener('change', (e) => {
+      this.ui.catalogDealsOnly = Boolean(e.target.checked);
+      this.ui.renderCatalogPage();
+    });
     document.getElementById('catalogOrganicOnly')?.addEventListener('change', (e) => {
       this.ui.catalogOrganicOnly = Boolean(e.target.checked);
       this.ui.renderCatalogPage();
+    });
+    document.getElementById('diagTestRunBtn')?.addEventListener('click', () => {
+      const input = document.getElementById('diagTestInput');
+      if (input?.value?.trim()) this.runDiagnosticTest(input.value.trim());
+    });
+    document.getElementById('diagTestInput')?.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter' && e.target.value?.trim()) {
+        this.runDiagnosticTest(e.target.value.trim());
+      }
+    });
+    document.querySelectorAll('.diag-sample-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sample = btn.dataset.diagSample || '';
+        const input = document.getElementById('diagTestInput');
+        if (input) input.value = sample;
+        if (sample) this.runDiagnosticTest(sample);
+      });
     });
     document.getElementById('tourToggle')?.addEventListener('click', () => this.ui.openTour());
     document.getElementById('tourCloseBtn')?.addEventListener('click', () => this.ui.closeTour());
@@ -399,6 +420,29 @@ class App {
       this.ui.setStatus('error');
       this.ui.showToast(error.message, 'error');
       this.speak("I couldn't process that command.");
+    }
+  }
+
+  async runDiagnosticTest(text) {
+    const normEl = document.getElementById('diagNormalizedOutput');
+    const ruleParser = this.intentParser?.ruleParser?.commandParser;
+    const normalized = typeof ruleParser?.normalizeVoiceInput === 'function'
+      ? ruleParser.normalizeVoiceInput(text)
+      : text;
+    if (normEl) {
+      normEl.textContent = normalized !== text.trim()
+        ? `Normalized: "${text.trim()}" -> "${normalized}"`
+        : `Normalized: "${normalized}" (no phonetic/Hinglish rewrite needed)`;
+    }
+    try {
+      const locale = document.getElementById('language')?.value || 'en-US';
+      const intent = await this.intentParser.parse(text, locale);
+      this.lastIntent = intent;
+      this.ui.updateDiagnostics(intent);
+    } catch (error) {
+      const jsonEl = document.getElementById('pageDiagJson');
+      if (jsonEl) jsonEl.textContent = JSON.stringify({ error: error.message }, null, 2);
+      this.ui.showToast(error.message, 'warning');
     }
   }
 

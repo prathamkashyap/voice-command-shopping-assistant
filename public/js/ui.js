@@ -32,6 +32,7 @@ export class UI {
     this.currentCurrency = localStorage.getItem('voice_shopping_currency') || 'USD';
     this.catalogSearch = '';
     this.catalogOrganicOnly = false;
+    this.catalogDealsOnly = false;
     this.initTheme();
     this.initBudgetCap();
     this.initModalDismissal();
@@ -842,17 +843,53 @@ export class UI {
 
   renderCatalogPage() {
     const grid = document.getElementById('catalogGrid');
+    const basketBar = document.getElementById('catalogBasketBar');
     if (!grid || !this.app?.productCatalog) return;
-    const results = this.app.productCatalog.search({
+
+    const listItems = this.app.shoppingList?.getAll?.() || [];
+    if (basketBar) {
+      const totalItems = this.app.shoppingList?.totalItems || 0;
+      const estimatedUsd = this.app.shoppingList?.getEstimatedTotal?.(this.app.productCatalog) || 0;
+      const previewPills = listItems
+        .slice(0, 4)
+        .map((i) => `<span class="catalog-basket-pill">${this.escapeHtml(String(i.quantity))}× ${this.escapeHtml(i.name)}</span>`)
+        .join('');
+      const extraCount = listItems.length > 4 ? `<span class="catalog-basket-pill">+${listItems.length - 4} more</span>` : '';
+      basketBar.innerHTML = `
+        <div class="catalog-basket-summary">
+          <span>Basket: ${totalItems} item${totalItems === 1 ? '' : 's'} • ${this.escapeHtml(this.formatPrice(estimatedUsd))}</span>
+          <div class="catalog-basket-pills">${previewPills}${extraCount}</div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="catalogViewBasketBtn">View Basket</button>
+      `;
+      basketBar.querySelector('#catalogViewBasketBtn')?.addEventListener('click', () => {
+        this.setPage('studio');
+      });
+    }
+
+    let results = this.app.productCatalog.search({
       query: this.catalogSearch || undefined,
       isOrganic: this.catalogOrganicOnly ? true : undefined,
     });
+    if (this.catalogDealsOnly && typeof this.app.productCatalog.getDeal === 'function') {
+      results = results.filter((p) => Boolean(this.app.productCatalog.getDeal(p)));
+    }
+
     grid.innerHTML = '';
     if (!results.length) {
       grid.innerHTML = '<div class="card page-banner"><p class="no-results">No products match the current filter.</p></div>';
       return;
     }
+
     for (const product of results) {
+      const existing = listItems.find(
+        (i) => i.productId === product.id || i.name.toLowerCase() === product.name.toLowerCase()
+      );
+      const inCartQty = existing ? existing.quantity : 0;
+      const deal = typeof this.app.productCatalog.getDeal === 'function'
+        ? this.app.productCatalog.getDeal(product)
+        : null;
+
       const card = document.createElement('div');
       card.className = 'card catalog-card';
       card.innerHTML = `
@@ -865,28 +902,53 @@ export class UI {
               <span>${this.escapeHtml(product.size)}</span>
             </div>
           </div>
-          <span class="catalog-tag">${this.escapeHtml(product.category)}</span>
+          <div class="catalog-badges">
+            ${deal ? `<span class="catalog-deal-badge">${this.escapeHtml(deal.badge)}</span>` : ''}
+            <span class="catalog-tag">${this.escapeHtml(product.category)}</span>
+          </div>
         </div>
         <div class="catalog-card-footer">
-          <span class="product-price">${this.escapeHtml(this.formatPrice(product.price))}</span>
-          <button type="button" class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>Add</span></button>
+          <div class="catalog-price-wrap">
+            <span class="product-price">${this.escapeHtml(this.formatPrice(product.price))}</span>
+            ${deal ? `<span class="price-original">${this.escapeHtml(this.formatPrice(deal.originalPrice))}</span>` : ''}
+          </div>
+          ${inCartQty > 0 ? `
+            <div class="catalog-qty-stepper">
+              <button type="button" class="qty-btn dec" aria-label="Decrease ${this.escapeHtml(product.name)} quantity" title="Decrease">${icon('minus', 'ui-icon--sm')}</button>
+              <span class="catalog-qty-val">${this.escapeHtml(String(inCartQty))}</span>
+              <button type="button" class="qty-btn inc" aria-label="Increase ${this.escapeHtml(product.name)} quantity" title="Increase">${icon('plus', 'ui-icon--sm')}</button>
+            </div>
+          ` : `
+            <button type="button" class="btn btn-primary btn-sm catalog-add-btn">${icon('plus', 'ui-icon--sm')}<span>Add</span></button>
+          `}
         </div>
       `;
-      card.querySelector('button').addEventListener('click', () => {
-        const newItem = {
-          id: crypto.randomUUID(),
-          name: product.name,
-          category: product.category,
-          quantity: 1,
-          unit: product.size,
-          productId: product.id,
-          completed: false,
-        };
-        this.app.shoppingList.add(newItem);
-        this.app.recommendationEngine.recordPurchase([newItem]);
-        this.render();
-        this.showToast(`Added ${product.name}`, 'success');
-      });
+
+      if (inCartQty > 0 && existing) {
+        card.querySelector('.qty-btn.dec')?.addEventListener('click', () => {
+          this.app.adjustQuantity(existing.id, -1);
+          this.renderCatalogPage();
+        });
+        card.querySelector('.qty-btn.inc')?.addEventListener('click', () => {
+          this.app.adjustQuantity(existing.id, 1);
+          this.renderCatalogPage();
+        });
+      } else {
+        card.querySelector('.catalog-add-btn')?.addEventListener('click', () => {
+          const newItem = {
+            id: crypto.randomUUID(),
+            name: product.name,
+            category: product.category,
+            quantity: 1,
+            unit: product.size,
+            productId: product.id,
+            completed: false,
+          };
+          this.app.shoppingList.add(newItem);
+          this.render();
+          this.showToast(`Added ${product.name}`, 'success');
+        });
+      }
       grid.appendChild(card);
     }
   }

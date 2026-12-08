@@ -176,4 +176,24 @@ export class ProductCatalog {
     }
     return Number((matched.price * qty).toFixed(2));
   }
+
+  getDeal(product) {
+    if (!product) return null;
+    const deals = {
+      Water: { discountPct: 20, badge: '20% OFF' },
+      Milk: { discountPct: 15, badge: '15% OFF' },
+      Apples: { discountPct: 20, badge: '20% OFF' },
+      Bread: { discountPct: 10, badge: '10% OFF' },
+      Eggs: { discountPct: 15, badge: '15% OFF' },
+      Tea: { discountPct: 25, badge: '25% OFF' },
+      'Almond Milk': { discountPct: 15, badge: '15% OFF' },
+      'Organic Apples': { discountPct: 20, badge: '20% OFF' },
+      Bananas: { discountPct: 10, badge: '10% OFF' },
+      Tomatoes: { discountPct: 15, badge: '15% OFF' },
+    };
+    const deal = deals[product.name];
+    if (!deal) return null;
+    const originalPrice = Number((product.price / (1 - deal.discountPct / 100)).toFixed(2));
+    return { ...deal, originalPrice };
+  }
 }

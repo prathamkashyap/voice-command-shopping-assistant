@@ -4,7 +4,7 @@ const ownedCache = /^shopping-assistant-(?:shell-[a-f0-9]+|v[0-9]+)$/;
 const precached = new Set(STATIC_ASSETS);
 
 self.addEventListener('install', (event) => {
-  // The active worker keeps its own complete shell until every old tab closes.
+  self.skipWaiting();
   event.waitUntil(caches.open(CACHE_NAME).then(cache =>
     cache.addAll(STATIC_ASSETS.map(path => new Request(path, { cache: 'reload' })))
   ));
@@ -28,9 +28,20 @@ self.addEventListener('fetch', (event) => {
     (url.pathname === '/' || url.pathname === '/index.html');
   const path = isAppNavigation ? '/index.html' : url.pathname;
   if (!precached.has(path)) return;
+
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-    return await cache.match(path) || fetch(request);
+    try {
+      const networkResponse = await fetch(request);
+      if (networkResponse && networkResponse.ok) {
+        await cache.put(path, networkResponse.clone());
+      }
+      return networkResponse;
+    } catch {
+      const cached = await cache.match(path);
+      if (cached) return cached;
+      throw new Error(`Offline and not cached: ${path}`);
+    }
   })());
 });
 

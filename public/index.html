@@ -352,11 +352,16 @@
           <div class="catalog-toolbar">
             <input type="text" id="catalogSearchInput" class="catalog-search-input" placeholder="Search catalog by name, brand, or category…" data-i18n-placeholder="catalogSearchPlaceholder" aria-label="Search product catalog">
             <label class="organic-toggle">
+              <input type="checkbox" id="catalogDealsOnly">
+              <span>Deals only</span>
+            </label>
+            <label class="organic-toggle">
               <input type="checkbox" id="catalogOrganicOnly">
               <span data-i18n="organicOnly">Organic only</span>
             </label>
           </div>
         </div>
+        <div class="card catalog-basket-bar" id="catalogBasketBar"></div>
         <div class="catalog-grid" id="catalogGrid"></div>
       </section>
 
@@ -390,8 +395,20 @@
       <section class="page-view page-single" id="pageDiagnostics" data-page="diagnostics" hidden aria-label="AI diagnostics page">
         <div class="card page-banner">
           <h2 data-i18n="diagPageTitle">NLP Intent Inspector &amp; Architecture</h2>
-          <p class="page-subtitle" data-i18n="diagPageSubtitle">Live parser engine metrics, AST output, and offline-first sync architecture.</p>
+          <p class="page-subtitle" data-i18n="diagPageSubtitle">Test how voice and Hinglish commands are normalized and parsed locally in &lt;1ms before optional Cloud LLM fallback.</p>
+          <div class="text-fallback-row">
+            <input type="text" id="diagTestInput" placeholder="Test any phrase (e.g. 'at 2 hotels of doodh' or 'find apples under ₹50')" aria-label="Test NLP command">
+            <button type="button" id="diagTestRunBtn" class="btn btn-primary btn-sm">Test Parser</button>
+          </div>
+          <div class="diag-sample-row">
+            <button type="button" class="btn btn-ghost btn-sm diag-sample-btn" data-diag-sample="at 2 hotels of doodh">Phonetic: "at 2 hotels of doodh"</button>
+            <button type="button" class="btn btn-ghost btn-sm diag-sample-btn" data-diag-sample="2 pockets atta jodo">Hinglish: "2 pockets atta jodo"</button>
+            <button type="button" class="btn btn-ghost btn-sm diag-sample-btn" data-diag-sample="add 2 apples and remove bread">Multi: "add 2 apples and remove bread"</button>
+            <button type="button" class="btn btn-ghost btn-sm diag-sample-btn" data-diag-sample="find organic apples under ₹500">Filter: "organic apples under ₹500"</button>
+          </div>
+          <p class="diag-normalized-line" id="diagNormalizedOutput">Normalized input will appear here when you test or run a command.</p>
         </div>
+
         <div class="card page-banner">
           <div class="diag-metrics-grid">
             <div class="diag-metric-box">
@@ -413,7 +430,25 @@
           </div>
           <div class="diag-json-wrap">
             <span class="diag-metric-label">Structured Intent AST:</span>
-            <pre class="diag-json" id="pageDiagJson">{ "status": "Waiting for command..." }</pre>
+            <pre class="diag-json" id="pageDiagJson">{ "status": "Run a test command above or speak in Shopping Studio..." }</pre>
+          </div>
+        </div>
+
+        <div class="card page-banner">
+          <h3>How the 3-Tier Hybrid Pipeline Works</h3>
+          <div class="diag-pipeline-grid">
+            <div class="diag-pipeline-step">
+              <strong>1. Phonetic &amp; Hinglish Normalizer</strong>
+              <p>Fixes common speech-to-text mishearings (hotels → bottles, pockets → packets) and maps Hinglish staples (doodh, atta, chawal, sabzi) locally.</p>
+            </div>
+            <div class="diag-pipeline-step">
+              <strong>2. Deterministic Rule Engine (&lt;1ms, $0)</strong>
+              <p>Extracts actions, multi-item clauses, quantities, units, and ₹/USD price filters in-browser with zero API calls.</p>
+            </div>
+            <div class="diag-pipeline-step">
+              <strong>3. Offline-First Sync &amp; 6-Digit Pairing</strong>
+              <p>Writes persist immediately to IndexedDB outbox, reconcile with Firestore receipts, and link phone ↔ laptop via 6-digit pairing codes.</p>
+            </div>
           </div>
         </div>
       </section>
