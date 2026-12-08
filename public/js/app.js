@@ -181,6 +181,7 @@ class App {
     document.getElementById('closeSearch')?.addEventListener('click', () => this.ui.hideSearchResults());
     document.getElementById('language')?.addEventListener('change', (e) => {
       this.voiceRecognition.setLanguage(e.target.value);
+      this.ui.applyLanguage(e.target.value);
     });
 
     // Quick Command chips delegation
@@ -198,6 +199,22 @@ class App {
 
     // Theme toggle
     document.getElementById('themeToggle')?.addEventListener('click', () => this.ui.toggleTheme());
+    document.getElementById('currencySelect')?.addEventListener('change', (e) => {
+      this.ui.setCurrency(e.target.value);
+    });
+    document.querySelectorAll('.page-nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.ui.setPage(btn.dataset.pageTarget || 'studio');
+      });
+    });
+    document.getElementById('catalogSearchInput')?.addEventListener('input', (e) => {
+      this.ui.catalogSearch = e.target.value.trim();
+      this.ui.renderCatalogPage();
+    });
+    document.getElementById('catalogOrganicOnly')?.addEventListener('change', (e) => {
+      this.ui.catalogOrganicOnly = Boolean(e.target.checked);
+      this.ui.renderCatalogPage();
+    });
     document.getElementById('tourToggle')?.addEventListener('click', () => this.ui.openTour());
     document.getElementById('tourCloseBtn')?.addEventListener('click', () => this.ui.closeTour());
     document.getElementById('tourBackdrop')?.addEventListener('click', () => this.ui.closeTour());

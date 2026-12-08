@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Voice Shopping Assistant • Offline-First Bento Studio</title>
+  <title>Voice Shopping Assistant • Multi-Page Studio</title>
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=2">
   <link rel="shortcut icon" href="/icons/icon.svg?v=2">
   <link rel="stylesheet" href="/css/styles.css">
@@ -43,8 +43,8 @@
           </svg>
         </span>
         <div class="brand-text">
-          <h1>Voice Assistant</h1>
-          <span class="brand-badge">Offline-First • $0 Cloud</span>
+          <h1 data-i18n="brandTitle">Voice Assistant</h1>
+          <span class="brand-badge" data-i18n="brandBadge">Offline-First • $0 Cloud</span>
         </div>
       </div>
 
@@ -94,207 +94,295 @@
         </div>
 
         <div class="language-select">
-          <label for="language" class="sr-only">Voice input language</label>
-          <select id="language" title="Speech recognition language">
+          <label for="currencySelect" class="sr-only">Currency</label>
+          <select id="currencySelect" title="Display currency">
+            <option value="USD">USD ($)</option>
+            <option value="INR">INR (₹)</option>
+            <option value="EUR">EUR (€)</option>
+            <option value="GBP">GBP (£)</option>
+            <option value="JPY">JPY (¥)</option>
+          </select>
+        </div>
+
+        <div class="language-select">
+          <label for="language" class="sr-only">Voice and UI language</label>
+          <select id="language" title="Speech recognition and UI language">
             <option value="en-US">EN (US)</option>
-            <option value="hi-IN">HI (India)</option>
-            <option value="te-IN">TE (India)</option>
-            <option value="ta-IN">TA (India)</option>
+            <option value="hi-IN">HI (हिंदी)</option>
+            <option value="te-IN">TE (తెలుగు)</option>
+            <option value="ta-IN">TA (தமிழ்)</option>
           </select>
         </div>
       </div>
     </header>
 
-    <main class="app-main">
+    <!-- Multi-Page Navigation Strip -->
+    <nav class="page-nav" aria-label="Workspace pages">
+      <button type="button" class="page-nav-btn active" data-page-target="studio" data-i18n="navStudio">Shopping Studio</button>
+      <button type="button" class="page-nav-btn" data-page-target="catalog" data-i18n="navCatalog">Catalog &amp; Deals</button>
+      <button type="button" class="page-nav-btn" data-page-target="budget" data-i18n="navBudget">Budget &amp; Insights</button>
+      <button type="button" class="page-nav-btn" data-page-target="diagnostics" data-i18n="navDiagnostics">AI &amp; Architecture</button>
+    </nav>
+
+    <!-- PAGE 1: Shopping Studio -->
+    <main class="app-main page-view" id="pageStudio" data-page="studio">
       <div class="bento-col bento-col--left">
-      <!-- Voice & NLP Input Card -->
-      <section class="voice-section card" aria-label="Voice input">
-        <div class="mic-wrap">
-          <button id="micButton" class="mic-btn" data-status="idle" aria-label="Start voice input">
-            <span class="mic-ring" aria-hidden="true"></span>
+        <section class="voice-section card" aria-label="Voice input">
+          <div class="mic-wrap">
+            <button id="micButton" class="mic-btn" data-status="idle" aria-label="Start voice input">
+              <span class="mic-ring" aria-hidden="true"></span>
 
-            <svg class="mic-glyph mic-glyph--idle" viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true">
-              <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>
-            </svg>
+              <svg class="mic-glyph mic-glyph--idle" viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>
+              </svg>
 
-            <span class="mic-glyph mic-glyph--waveform" aria-hidden="true">
-              <span class="wave-bar"></span>
-              <span class="wave-bar"></span>
-              <span class="wave-bar"></span>
-              <span class="wave-bar"></span>
-              <span class="wave-bar"></span>
-            </span>
+              <span class="mic-glyph mic-glyph--waveform" aria-hidden="true">
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+                <span class="wave-bar"></span>
+              </span>
 
-            <span class="mic-glyph mic-glyph--processing" aria-hidden="true">
-              <span class="spinner"></span>
-            </span>
+              <span class="mic-glyph mic-glyph--processing" aria-hidden="true">
+                <span class="spinner"></span>
+              </span>
 
-            <svg class="mic-glyph mic-glyph--success" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-              <polyline points="20 6 9 17 4 12"/>
-            </svg>
+              <svg class="mic-glyph mic-glyph--success" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
 
-            <svg class="mic-glyph mic-glyph--error" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18"/>
-              <line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
-
-        <p class="mic-status" id="micStatus">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span class="status-label">Tap to speak</span>
-        </p>
-
-        <div class="recognized-text" id="recognizedText" aria-live="polite"></div>
-
-        <div class="text-fallback">
-          <div class="text-fallback-row">
-            <input type="text" id="textCommand" placeholder="Try voice or type (e.g. 'Add 2 bottles of milk and 3 apples')" aria-label="Type command">
-            <button id="sendCommand" class="btn btn-primary" aria-label="Execute command">
-              <span>Send</span>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="22" y1="2" x2="11" y2="13"/>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+              <svg class="mic-glyph mic-glyph--error" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
               </svg>
             </button>
           </div>
-        </div>
 
-        <!-- Quick 1-Click Try Prompt Chips -->
-        <div class="prompt-chips-wrap">
-          <span class="chips-label">Demo cases — tap to run:</span>
-          <div class="prompt-chips" role="toolbar" aria-label="Sample voice commands">
-            <button type="button" class="prompt-chip" data-prompt="add 2 bottles of milk and 3 apples">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-cart"/></svg><span>Add items</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="find organic apples under $5">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-search"/></svg><span>Search deal</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="change milk to 3 liters">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-edit"/></svg><span>Modify qty</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="remove bread">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-trash"/></svg><span>Remove item</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="what's the total">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-chart"/></svg><span>Total</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="read my list">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-list"/></svg><span>Read list</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="undo">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-undo"/></svg><span>Undo</span>
-            </button>
-            <button type="button" class="prompt-chip" data-prompt="help">
-              <svg class="chip-icon" aria-hidden="true"><use href="#icon-info"/></svg><span>Help</span>
-            </button>
-          </div>
-        </div>
-      </section>
+          <p class="mic-status" id="micStatus">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span class="status-label" data-i18n="tapToSpeak">Tap to speak</span>
+          </p>
 
-      <!-- Cart Budget & Stats Banner -->
-      <section class="budget-summary-card card" aria-label="Budget summary">
-        <div class="budget-main">
-          <div class="budget-item">
-            <span class="budget-caption">Estimated Total</span>
-            <span class="budget-value" id="budgetTotal">$0.00</span>
-          </div>
-          <div class="budget-item budget-item--right">
-            <span class="budget-caption" id="completedLabel">0 of 0 completed</span>
-            <div class="progress-track" aria-hidden="true">
-              <div class="progress-bar" id="completedProgress"></div>
+          <div class="recognized-text" id="recognizedText" aria-live="polite"></div>
+
+          <div class="text-fallback">
+            <div class="text-fallback-row">
+              <input type="text" id="textCommand" placeholder="Try voice or type (e.g. 'Add 2 bottles of milk and 3 apples')" data-i18n-placeholder="inputPlaceholder" aria-label="Type command">
+              <button id="sendCommand" class="btn btn-primary" aria-label="Execute command">
+                <span data-i18n="sendBtn">Send</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="22" y1="2" x2="11" y2="13"/>
+                  <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                </svg>
+              </button>
             </div>
           </div>
-        </div>
-        <div class="budget-cap-row">
-          <label for="budgetCapInput" class="budget-cap-label">
-            <span>Budget Cap ($)</span>
-            <input type="number" id="budgetCapInput" class="budget-cap-input" min="0" step="1" placeholder="Optional" aria-label="Optional shopping budget cap">
-          </label>
-          <span class="budget-remaining" id="budgetRemaining">No cap set</span>
-        </div>
-      </section>
+
+          <div class="prompt-chips-wrap">
+            <span class="chips-label" data-i18n="demoLabel">Demo cases — tap to run:</span>
+            <div class="prompt-chips" role="toolbar" aria-label="Sample voice commands">
+              <button type="button" class="prompt-chip" data-prompt="add 2 bottles of milk and 3 apples">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-cart"/></svg><span>Add items</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="find organic apples under $5">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-search"/></svg><span>Search deal</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="change milk to 3 liters">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-edit"/></svg><span>Modify qty</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="remove bread">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-trash"/></svg><span>Remove item</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="what's the total">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-chart"/></svg><span>Total</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="read my list">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-list"/></svg><span>Read list</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="undo">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-undo"/></svg><span>Undo</span>
+              </button>
+              <button type="button" class="prompt-chip" data-prompt="help">
+                <svg class="chip-icon" aria-hidden="true"><use href="#icon-info"/></svg><span>Help</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="budget-summary-card card" aria-label="Budget summary">
+          <div class="budget-main">
+            <div class="budget-item">
+              <span class="budget-caption" data-i18n="estimatedTotal">Estimated Total</span>
+              <span class="budget-value" id="budgetTotal">$0.00</span>
+            </div>
+            <div class="budget-item budget-item--right">
+              <span class="budget-caption" id="completedLabel">0 of 0 completed</span>
+              <div class="progress-track" aria-hidden="true">
+                <div class="progress-bar" id="completedProgress"></div>
+              </div>
+            </div>
+          </div>
+          <div class="budget-cap-row">
+            <label for="budgetCapInput" class="budget-cap-label">
+              <span data-i18n="budgetCapLabel">Budget Cap</span>
+              <input type="number" id="budgetCapInput" class="budget-cap-input" min="0" step="1" placeholder="Optional" aria-label="Optional shopping budget cap">
+            </label>
+            <span class="budget-remaining" id="budgetRemaining" data-i18n="noCapSet">No cap set</span>
+          </div>
+        </section>
       </div>
 
       <div class="bento-col bento-col--right">
-      <!-- Shopping List Section -->
-      <section class="list-section card" aria-label="Shopping list">
-        <div class="section-header">
-          <div class="section-header-title">
-            <h2>Shopping List <span class="count-badge" id="listCount">0</span></h2>
-          </div>
-          <div class="section-header-actions">
-            <a id="deviceListLink" class="btn btn-ghost btn-sm" href="?mode=local" hidden>Device list</a>
-            <button id="exportListBtn" class="btn btn-ghost btn-sm" title="Export or share list" aria-label="Export list">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
-                <polyline points="16 6 12 2 8 6"/>
-                <line x1="12" y1="2" x2="12" y2="15"/>
-              </svg>
-              <span>Share</span>
-            </button>
-            <button id="clearCompleted" class="btn btn-ghost btn-sm" title="Remove checked items" aria-label="Clear completed items">Clear done</button>
-            <button id="clearList" class="btn btn-ghost btn-sm" aria-label="Clear list">Clear all</button>
-          </div>
-        </div>
-
-        <!-- Search & Category Filters -->
-        <div class="list-controls">
-          <div class="item-search-wrap">
-            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"/>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-            <input type="text" id="itemSearchInput" placeholder="Filter items in list…" aria-label="Filter items">
-          </div>
-
-          <div class="category-filter-pills" id="categoryFilters" role="tablist" aria-label="Category filters">
-            <button type="button" class="cat-filter-btn active" data-category="All">All</button>
-            <button type="button" class="cat-filter-btn" data-category="Dairy">Dairy</button>
-            <button type="button" class="cat-filter-btn" data-category="Produce">Produce</button>
-            <button type="button" class="cat-filter-btn" data-category="Bakery">Bakery</button>
-            <button type="button" class="cat-filter-btn" data-category="Beverages">Beverages</button>
-            <button type="button" class="cat-filter-btn" data-category="Pantry">Pantry</button>
-            <button type="button" class="cat-filter-btn" data-category="Meat">Meat</button>
-            <button type="button" class="cat-filter-btn" data-category="Personal Care">Personal Care</button>
-          </div>
-        </div>
-
-        <!-- Main Shopping List Items -->
-        <div class="shopping-list" id="shoppingList" role="list">
-          <div class="empty-state" id="emptyState">
-            <div class="empty-icon-wrap">
-              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <path d="M6 6h15l-1.5 9h-12z"/>
-                <path d="M6 6L5 3H2"/>
-                <circle cx="9" cy="20" r="1"/>
-                <circle cx="18" cy="20" r="1"/>
-              </svg>
+        <section class="list-section card" aria-label="Shopping list">
+          <div class="section-header">
+            <div class="section-header-title">
+              <h2><span data-i18n="shoppingListTitle">Shopping List</span> <span class="count-badge" id="listCount">0</span></h2>
             </div>
-            <p class="empty-title">Your shopping list is empty</p>
-            <p class="empty-subtitle">Tap the microphone or run a demo case above to see voice commands in action</p>
+            <div class="section-header-actions">
+              <a id="deviceListLink" class="btn btn-ghost btn-sm" href="?mode=local" hidden>Device list</a>
+              <button id="exportListBtn" class="btn btn-ghost btn-sm" title="Export or share list" aria-label="Export list">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
+                  <polyline points="16 6 12 2 8 6"/>
+                  <line x1="12" y1="2" x2="12" y2="15"/>
+                </svg>
+                <span data-i18n="shareBtn">Share</span>
+              </button>
+              <button id="clearCompleted" class="btn btn-ghost btn-sm" title="Remove checked items" aria-label="Clear completed items" data-i18n="clearDone">Clear done</button>
+              <button id="clearList" class="btn btn-ghost btn-sm" aria-label="Clear list" data-i18n="clearAll">Clear all</button>
+            </div>
           </div>
-        </div>
 
-        <!-- Smart Suggestions -->
-        <section class="suggestions-section" id="suggestionsSection" hidden>
-          <div class="suggestions-header">
-            <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-sparkles"/></svg> Recommended for you</h3>
+          <div class="list-controls">
+            <div class="item-search-wrap">
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+              <input type="text" id="itemSearchInput" placeholder="Filter items in list…" data-i18n-placeholder="filterPlaceholder" aria-label="Filter items">
+            </div>
+
+            <div class="category-filter-pills" id="categoryFilters" role="tablist" aria-label="Category filters">
+              <button type="button" class="cat-filter-btn active" data-category="All">All</button>
+              <button type="button" class="cat-filter-btn" data-category="Dairy">Dairy</button>
+              <button type="button" class="cat-filter-btn" data-category="Produce">Produce</button>
+              <button type="button" class="cat-filter-btn" data-category="Bakery">Bakery</button>
+              <button type="button" class="cat-filter-btn" data-category="Beverages">Beverages</button>
+              <button type="button" class="cat-filter-btn" data-category="Pantry">Pantry</button>
+              <button type="button" class="cat-filter-btn" data-category="Meat">Meat</button>
+              <button type="button" class="cat-filter-btn" data-category="Personal Care">Personal Care</button>
+            </div>
           </div>
-          <div class="suggestions-list" id="suggestionsList"></div>
+
+          <div class="shopping-list" id="shoppingList" role="list">
+            <div class="empty-state" id="emptyState">
+              <div class="empty-icon-wrap">
+                <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                  <path d="M6 6h15l-1.5 9h-12z"/>
+                  <path d="M6 6L5 3H2"/>
+                  <circle cx="9" cy="20" r="1"/>
+                  <circle cx="18" cy="20" r="1"/>
+                </svg>
+              </div>
+              <p class="empty-title" data-i18n="emptyTitle">Your shopping list is empty</p>
+              <p class="empty-subtitle" data-i18n="emptySubtitle">Tap the microphone or run a demo case above to see voice commands in action</p>
+            </div>
+          </div>
+
+          <section class="suggestions-section" id="suggestionsSection" hidden>
+            <div class="suggestions-header">
+              <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-sparkles"/></svg> <span data-i18n="recommendedTitle">Recommended for you</span></h3>
+            </div>
+            <div class="suggestions-list" id="suggestionsList"></div>
+          </section>
         </section>
-      </section>
 
-      <!-- Search Results Section -->
-      <section class="search-section card" id="searchResultsSection" hidden aria-label="Search results">
-        <div class="section-header">
-          <h2>Catalog Search Results</h2>
-          <button id="closeSearch" class="btn btn-ghost btn-sm">Close</button>
-        </div>
-        <div class="search-results" id="searchResults"></div>
-      </section>
+        <section class="search-section card" id="searchResultsSection" hidden aria-label="Search results">
+          <div class="section-header">
+            <h2>Catalog Search Results</h2>
+            <button id="closeSearch" class="btn btn-ghost btn-sm">Close</button>
+          </div>
+          <div class="search-results" id="searchResults"></div>
+        </section>
       </div>
     </main>
+
+    <!-- PAGE 2: Catalog & Deals -->
+    <section class="page-view page-single" id="pageCatalog" data-page="catalog" hidden aria-label="Product catalog">
+      <div class="card page-banner">
+        <div>
+          <h2 data-i18n="catalogTitle">Product Catalog &amp; Deals</h2>
+          <p class="page-subtitle" data-i18n="catalogSubtitle">Browse verified items and add them to your list with one tap.</p>
+        </div>
+        <div class="catalog-toolbar">
+          <input type="text" id="catalogSearchInput" class="catalog-search-input" placeholder="Search catalog by name, brand, or category…" data-i18n-placeholder="catalogSearchPlaceholder" aria-label="Search product catalog">
+          <label class="organic-toggle">
+            <input type="checkbox" id="catalogOrganicOnly">
+            <span data-i18n="organicOnly">Organic only</span>
+          </label>
+        </div>
+      </div>
+      <div class="catalog-grid" id="catalogGrid"></div>
+    </section>
+
+    <!-- PAGE 3: Budget & Insights -->
+    <section class="page-view page-single" id="pageBudget" data-page="budget" hidden aria-label="Budget insights">
+      <div class="card page-banner">
+        <h2 data-i18n="budgetPageTitle">Budget &amp; Category Insights</h2>
+        <p class="page-subtitle" data-i18n="budgetPageSubtitle">Track spending cap, completion progress, and category breakdown.</p>
+      </div>
+      <div class="insights-kpi-grid">
+        <div class="card kpi-card">
+          <span class="budget-caption" data-i18n="estimatedTotal">Estimated Total</span>
+          <span class="budget-value" id="insightTotal">$0.00</span>
+        </div>
+        <div class="card kpi-card">
+          <span class="budget-caption" data-i18n="budgetCapLabel">Budget Cap</span>
+          <span class="budget-value" id="insightCap">—</span>
+        </div>
+        <div class="card kpi-card">
+          <span class="budget-caption">Items in List</span>
+          <span class="budget-value" id="insightCount">0</span>
+        </div>
+      </div>
+      <div class="card page-banner">
+        <h3 data-i18n="categoryBreakdown">Spend by Category</h3>
+        <div class="breakdown-list" id="categoryBreakdownList"></div>
+      </div>
+    </section>
+
+    <!-- PAGE 4: AI & Architecture -->
+    <section class="page-view page-single" id="pageDiagnostics" data-page="diagnostics" hidden aria-label="AI diagnostics page">
+      <div class="card page-banner">
+        <h2 data-i18n="diagPageTitle">NLP Intent Inspector &amp; Architecture</h2>
+        <p class="page-subtitle" data-i18n="diagPageSubtitle">Live parser engine metrics, AST output, and offline-first sync architecture.</p>
+      </div>
+      <div class="card page-banner">
+        <div class="diag-metrics-grid">
+          <div class="diag-metric-box">
+            <span class="diag-metric-label">Parser Engine</span>
+            <span class="diag-metric-val badge-engine" id="pageDiagEngine">Rule-Based</span>
+          </div>
+          <div class="diag-metric-box">
+            <span class="diag-metric-label">Intent Action</span>
+            <span class="diag-metric-val badge-action" id="pageDiagAction">NONE</span>
+          </div>
+          <div class="diag-metric-box">
+            <span class="diag-metric-label">Latency</span>
+            <span class="diag-metric-val badge-latency" id="pageDiagLatency">&lt;1ms</span>
+          </div>
+          <div class="diag-metric-box">
+            <span class="diag-metric-label">Confidence</span>
+            <span class="diag-metric-val badge-confidence" id="pageDiagConfidence">100%</span>
+          </div>
+        </div>
+        <div class="diag-json-wrap">
+          <span class="diag-metric-label">Structured Intent AST:</span>
+          <pre class="diag-json" id="pageDiagJson">{ "status": "Waiting for command..." }</pre>
+        </div>
+      </div>
+    </section>
 
     <!-- AI Intent Diagnostics Drawer / Inspector -->
     <aside class="diagnostics-drawer" id="diagnosticsPanel" aria-hidden="true" aria-label="NLP Diagnostics">
@@ -303,7 +391,7 @@
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
           </svg>
-          <h3>NLP & AI Intent Inspector</h3>
+          <h3>NLP &amp; AI Intent Inspector</h3>
         </div>
         <button class="icon-btn" id="closeInspector" aria-label="Close inspector"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
       </div>
@@ -348,7 +436,7 @@
         </div>
         <div class="modal-body">
           <div class="arch-section">
-            <h4>1. Offline-First & Sync Pipeline</h4>
+            <h4>1. Offline-First &amp; Sync Pipeline</h4>
             <div class="arch-diagram">
               <code>[Voice / Text Input] -&gt; [Hybrid NLP Engine] -&gt; [LocalStorage State] -&gt; [UI Instant Update]
                                                            |
@@ -397,12 +485,11 @@
     <span><kbd>Esc</kbd> close panels</span>
   </footer>
 
-  
   <div id="tourOverlay" class="tour-overlay" hidden aria-label="Guided application walkthrough">
     <div id="tourBackdrop" class="tour-backdrop" aria-hidden="true"></div>
     <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true"></div>
     <section id="tourPopover" class="tour-popover" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
-      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+      <div class="tour-header">
         <div>
           <div id="tourStepBadge" class="tour-step-badge">Step 1 of 4</div>
           <h3 id="tourTitle" class="tour-title">Voice Studio</h3>
@@ -426,4 +513,3 @@
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>
-

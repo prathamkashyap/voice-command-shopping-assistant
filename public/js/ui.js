@@ -1,3 +1,4 @@
+import { CURRENCIES, formatMoney, translate } from './i18n.js';
 import { icon } from './icons.js';
 
 export class UI {
@@ -26,9 +27,15 @@ export class UI {
     this.exportModalEl = document.getElementById('exportModal');
 
     this._statusResetTimer = null;
+    this.activePage = 'studio';
+    this.currentLanguage = localStorage.getItem('voice_shopping_lang') || 'en-US';
+    this.currentCurrency = localStorage.getItem('voice_shopping_currency') || 'USD';
+    this.catalogSearch = '';
+    this.catalogOrganicOnly = false;
     this.initTheme();
     this.initBudgetCap();
     this.initModalDismissal();
+    this.initLanguageAndCurrency();
   }
 
   initBudgetCap() {
@@ -101,6 +108,8 @@ export class UI {
   render() {
     this.renderShoppingList();
     this.renderSuggestions();
+    this.renderCatalogPage();
+    this.renderBudgetInsights();
     this.updateCartSummary();
   }
 
@@ -188,7 +197,9 @@ export class UI {
       const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
       this.budgetRemainingEl.classList.remove('is-warning', 'is-over');
       if (Number.isFinite(rawCap) && rawCap > 0) {
-        const diff = rawCap - estimatedTotal;
+        const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
+        const convertedTotal = estimatedTotal * cfg.rate;
+        const diff = rawCap - convertedTotal;
         if (diff < 0) {
           this.budgetRemainingEl.textContent = `Over by ${Math.abs(diff).toFixed(2)}`;
           this.budgetRemainingEl.classList.add('is-over');
@@ -229,7 +240,7 @@ export class UI {
       : this.app.productCatalog.findBestMatch(item.name);
     
     const priceText = matchedProduct && typeof matchedProduct.price === 'number' 
-      ? `$${(matchedProduct.price * item.quantity).toFixed(2)}` 
+      ? this.formatPrice(matchedProduct.price * item.quantity) 
       : '';
 
     div.innerHTML = `
@@ -391,7 +402,7 @@ export class UI {
         </div>
       `;
 
-      div.querySelector('.product-price').textContent = `$${product.price}`;
+      div.querySelector('.product-price').textContent = this.formatPrice(product.price);
       div.querySelector('button').addEventListener('click', () => {
         const newItem = {
           id: crypto.randomUUID(),
@@ -471,6 +482,11 @@ export class UI {
     const latencyBadge = document.getElementById('diagLatency');
     const confidenceBadge = document.getElementById('diagConfidence');
     const jsonOutput = document.getElementById('diagJson');
+    const pEngine = document.getElementById('pageDiagEngine');
+    const pAction = document.getElementById('pageDiagAction');
+    const pLatency = document.getElementById('pageDiagLatency');
+    const pConf = document.getElementById('pageDiagConfidence');
+    const pJson = document.getElementById('pageDiagJson');
 
     if (engineBadge) {
       const sourceMap = {
@@ -499,6 +515,11 @@ export class UI {
     if (jsonOutput) {
       jsonOutput.textContent = JSON.stringify(intent, null, 2);
     }
+    if (pEngine && engineBadge) pEngine.textContent = engineBadge.textContent;
+    if (pAction && actionBadge) pAction.textContent = actionBadge.textContent;
+    if (pLatency && latencyBadge) pLatency.textContent = latencyBadge.textContent;
+    if (pConf && confidenceBadge) pConf.textContent = confidenceBadge.textContent;
+    if (pJson) pJson.textContent = JSON.stringify(intent, null, 2);
 
     // Flash inspector button badge
     const inspBtn = document.getElementById('inspectorToggle');
