@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0D9488" />
-  <path d="M16 20h5l3.5 17.5a2.5 2.5 0 0 0 2.5 2h15.5a2.5 2.5 0 0 0 2.4-1.9L48 25H23" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-  <rect x="30" y="19" width="7" height="12" rx="3.5" fill="#99F6E4" />
-  <path d="M26.5 28a7 7 0 0 0 14 0" stroke="#99F6E4" stroke-width="2.5" stroke-linecap="round" />
-  <circle cx="27" cy="46.5" r="2.75" fill="#FFFFFF" />
-  <circle cx="42" cy="46.5" r="2.75" fill="#FFFFFF" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="16" fill="#2563EB"/>
+  <path d="M18 22h30l-3.4 16.5a2.5 2.5 0 0 1-2.4 2H24.2a2.5 2.5 0 0 1-2.4-2L18 22zm0 0l-2-6h-4" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="25" cy="48" r="3" fill="#FFFFFF"/>
+  <circle cx="41" cy="48" r="3" fill="#FFFFFF"/>
+  <rect x="29" y="13" width="6" height="12" rx="3" fill="#DBEAFE"/>
+  <path d="M25.5 24a6.5 6.5 0 0 0 13 0" fill="none" stroke="#DBEAFE" stroke-width="2.6" stroke-linecap="round"/>
 </svg>
