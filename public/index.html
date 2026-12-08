@@ -530,7 +530,7 @@
 
     <!-- Export & Share Modal -->
     <div class="modal-backdrop" id="exportModal" aria-hidden="true">
-      <div class="modal-card">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-label="Export and share shopping list">
         <div class="modal-header">
           <h3><svg class="modal-title-icon" aria-hidden="true"><use href="#icon-download"/></svg> Export &amp; Share Shopping List</h3>
           <button class="icon-btn" id="closeExportModal" aria-label="Close modal"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
@@ -550,7 +550,7 @@
 
     <!-- Cross-Device 6-Digit Pairing Modal -->
     <div class="modal-backdrop" id="pairModal" aria-hidden="true">
-      <div class="modal-card">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-label="Pair another device">
         <div class="modal-header">
           <h3><svg class="modal-title-icon" aria-hidden="true"><use href="#icon-layers"/></svg> Pair Another Device</h3>
           <button class="icon-btn" id="closePairModal" aria-label="Close modal"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
@@ -610,6 +610,7 @@
     </section>
   </div>
 
+  <div id="srAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
   <script type="module" src="/js/app.js"></script>

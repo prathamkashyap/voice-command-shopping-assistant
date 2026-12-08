@@ -115,6 +115,13 @@ export class UI {
   }
 
   renderShoppingList() {
+    const activeEl = document.activeElement;
+    const activeRow = typeof activeEl?.closest === 'function' ? activeEl.closest('.list-item') : null;
+    const activeItemId = activeRow?.dataset?.id || null;
+    const activeControlClass = activeEl?.classList?.contains('qty-btn')
+      ? (activeEl.classList.contains('inc') ? '.qty-btn.inc' : '.qty-btn.dec')
+      : activeEl?.classList?.contains('item-checkbox') ? '.item-checkbox' : null;
+
     const deviceListLink = document.getElementById('deviceListLink');
     if (deviceListLink) deviceListLink.hidden = !this.app.shoppingList.hasDeviceList;
     let items = this.app.shoppingList.getAll();
@@ -182,6 +189,10 @@ export class UI {
       }
     }
 
+    if (activeItemId && activeControlClass) {
+      const targetRow = this.shoppingListEl?.querySelector?.(`.list-item[data-id="${activeItemId}"]`);
+      targetRow?.querySelector?.(activeControlClass)?.focus?.();
+    }
     this.updateCartSummary();
   }
 
@@ -467,7 +478,8 @@ export class UI {
     if (this.micStatus) {
       this.micStatus.dataset.status = status;
       const lbl = this.micStatus.querySelector('.status-label');
-      if (lbl) lbl.textContent = labels[status] || labels.idle;
+      const capabilityNote = status === 'idle' ? this.app.voiceRecognition?.getCapabilityNote?.() : null;
+      if (lbl) lbl.textContent = capabilityNote || labels[status] || labels.idle;
     }
 
     clearTimeout(this._statusResetTimer);
@@ -621,11 +633,51 @@ export class UI {
     panel.setAttribute('aria-hidden', String(!shouldOpen));
   }
 
+  _setModalVisibility(modal, isOpen, focusSelector = 'button, input, textarea') {
+    if (!modal) return;
+    if (isOpen) {
+      this._prevModalFocus = typeof document.activeElement?.focus === 'function' ? document.activeElement : null;
+      modal.classList.add('open');
+      modal.setAttribute('aria-hidden', 'false');
+      const firstFocusable = modal.querySelector(focusSelector);
+      firstFocusable?.focus?.();
+      if (!modal._trapBound) {
+        modal._trapBound = true;
+        modal.addEventListener('keydown', (e) => {
+          if (e.key !== 'Tab' || !modal.classList.contains('open')) return;
+          const focusables = [...modal.querySelectorAll('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            .filter((el) => !el.hidden && el.offsetParent !== null);
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        });
+      }
+    } else {
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+      this._prevModalFocus?.focus?.();
+      this._prevModalFocus = null;
+    }
+  }
+
+  announce(message) {
+    const el = document.getElementById('srAnnouncer');
+    if (el && message) {
+      el.textContent = '';
+      setTimeout(() => { el.textContent = message; }, 20);
+    }
+  }
+
   toggleArchModal(isOpen) {
     const modal = document.getElementById('archModal');
-    if (!modal) return;
-    modal.classList.toggle('open', isOpen);
-    modal.setAttribute('aria-hidden', String(!isOpen));
+    this._setModalVisibility(modal, Boolean(isOpen), '#closeArchModal');
   }
 
   toggleExportModal(isOpen) {
@@ -638,9 +690,7 @@ export class UI {
         textPreview.value = this.app.shoppingList.exportAsText();
       }
     }
-    
-    modal.classList.toggle('open', isOpen);
-    modal.setAttribute('aria-hidden', String(!isOpen));
+    this._setModalVisibility(modal, Boolean(isOpen), '#copyTextBtn');
   }
 
   setContinuousVoiceUI(enabled) {
@@ -670,8 +720,7 @@ export class UI {
         unpairSection.hidden = !isPaired;
       }
     }
-    modal.classList.toggle('open', shouldOpen);
-    modal.setAttribute('aria-hidden', String(!shouldOpen));
+    this._setModalVisibility(modal, shouldOpen, '#generatePairCodeBtn');
   }
 
   setPairingCodeState({ code = '------', expiresAt = null } = {}) {

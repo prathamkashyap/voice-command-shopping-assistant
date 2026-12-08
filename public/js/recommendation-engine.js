@@ -82,7 +82,7 @@ export class RecommendationEngine {
           addSuggestion({
             type: 'substitute',
             product: sub,
-            reason: `Alternative for ${item.name}`
+            reason: `Healthy alternative for ${item.name}`
           });
           break;
         }

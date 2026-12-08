@@ -78,31 +78,40 @@ export class ProductCatalog {
   }
 
   getSubstitutes(productName) {
-    const product = this.products.find(p => 
-      p.name.toLowerCase() === productName.toLowerCase()
-    );
-    if (!product) return [];
-
-    return this.products.filter(p => 
-      product.substitutes.includes(p.name)
-    );
+    const query = String(productName || '').trim().toLowerCase();
+    if (!query) return [];
+    const product = this.products.find(p => p.name.toLowerCase() === query);
+    const dietaryFallbackMap = {
+      milk: ['Almond Milk', 'Soy Milk', 'Oat Milk'],
+      bread: ['Multigrain Bread', 'Brown Bread'],
+      sugar: ['Jaggery', 'Organic Sugar'],
+      rice: ['Brown Rice'],
+      'wheat flour': ['Multigrain Atta'],
+      apples: ['Organic Apples'],
+      oil: ['Olive Oil', 'Mustard Oil'],
+      'cooking oil': ['Olive Oil', 'Mustard Oil'],
+    };
+    const substituteNames = new Set([
+      ...(product?.substitutes || []),
+      ...(dietaryFallbackMap[query] || []),
+    ]);
+    return this.products.filter(p => substituteNames.has(p.name) && p.name.toLowerCase() !== query);
   }
 
   getSeasonal(month = new Date().getMonth() + 1) {
-    // Kept to products that actually exist in the catalog, so this always
-    // has something real to suggest instead of silently returning nothing.
+    // Region-aware (Indian produce seasons) mapped to shipped catalog items.
     const seasonalMap = {
       1: ['Oranges', 'Apples'],
       2: ['Oranges', 'Apples'],
-      3: ['Apples', 'Tomatoes'],
-      4: ['Tomatoes', 'Bananas'],
-      5: ['Watermelon', 'Tomatoes'],
-      6: ['Watermelon', 'Bananas'],
-      7: ['Watermelon', 'Tomatoes'],
-      8: ['Tomatoes', 'Watermelon'],
-      9: ['Apples', 'Oranges'],
-      10: ['Apples', 'Oranges'],
-      11: ['Oranges', 'Apples'],
+      3: ['Mangoes', 'Watermelon', 'Apples'],
+      4: ['Mangoes', 'Watermelon', 'Tomatoes'],
+      5: ['Mangoes', 'Watermelon', 'Tomatoes'],
+      6: ['Mangoes', 'Watermelon', 'Bananas'],
+      7: ['Bananas', 'Tomatoes', 'Watermelon'],
+      8: ['Bananas', 'Tomatoes', 'Apples'],
+      9: ['Apples', 'Pears', 'Oranges'],
+      10: ['Apples', 'Oranges', 'Pears'],
+      11: ['Oranges', 'Apples', 'Pears'],
       12: ['Oranges', 'Apples']
     };
 

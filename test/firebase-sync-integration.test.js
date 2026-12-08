@@ -279,3 +279,60 @@ test('receipts are owner-scoped, immutable and schema-validated, including atomi
   }), { code: 'permission-denied' });
   assert.equal((await firestore.getDocFromServer(item)).exists(), false, 'a rejected receipt must roll back its item write');
 });
+
+test('6-digit pairing creates membership, enforces isOwnerOrMember rules, and revokes on unpair', { skip, timeout: 25000 }, async t => {
+  const { owner, db, otherDb, signedOutDb } = await createReceiptSessions(t);
+  const { PairingManager, readPairedOwner, savePairedOwner } = await import('../public/js/pairing-manager.js');
+  const guestAuth = getAuth(otherDb.app);
+  const guestUid = guestAuth.currentUser.uid;
+
+  const hostPairing = new PairingManager({ loadFirestore: async () => firestore, random: () => 0.42 });
+  const guestPairing = new PairingManager({ loadFirestore: async () => firestore });
+
+  const { code } = await hostPairing.createCode({ db, authUid: owner });
+  assert.match(code, /^[0-9]{6}$/);
+
+  await assert.rejects(
+    () => hostPairing.claimCode({ db, authUid: owner, code }),
+    /Cannot pair a device with itself/
+  );
+
+  const claimed = await guestPairing.claimCode({ db: otherDb, authUid: guestUid, code });
+  assert.equal(claimed.ownerId, owner);
+  assert.equal((await firestore.getDocFromServer(firestore.doc(db, 'pairings', code))).exists(), false);
+
+  await assert.rejects(
+    () => guestPairing.claimCode({ db: otherDb, authUid: guestUid, code }),
+    /not found or already used/
+  );
+
+  const sharedItem = firestore.doc(otherDb, 'users', owner, 'shoppingList', 'paired-milk');
+  await firestore.setDoc(sharedItem, { id: 'paired-milk', name: 'Milk', quantity: 1, updatedAt: firestore.serverTimestamp() });
+  assert.equal((await firestore.getDocFromServer(firestore.doc(db, sharedItem.path))).data().name, 'Milk');
+
+  const guestReceipt = firestore.doc(otherDb, 'users', owner, 'syncReceipts', crypto.randomUUID());
+  await firestore.setDoc(guestReceipt, { version: 1, committedAt: firestore.serverTimestamp() });
+  assert.equal((await firestore.getDocFromServer(guestReceipt)).data().version, 1);
+
+  await assert.rejects(
+    firestore.getDocFromServer(firestore.doc(signedOutDb, sharedItem.path)),
+    { code: 'permission-denied' }
+  );
+
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v),
+    removeItem: (k) => mem.delete(k),
+  };
+  savePairedOwner(guestUid, owner, storage);
+  assert.equal(readPairedOwner(guestUid, storage), owner);
+  savePairedOwner(guestUid, null, storage);
+  assert.equal(readPairedOwner(guestUid, storage), null);
+
+  await guestPairing.unpair({ db: otherDb, authUid: guestUid, ownerId: owner });
+  await assert.rejects(
+    firestore.getDocFromServer(sharedItem),
+    { code: 'permission-denied' }
+  );
+});

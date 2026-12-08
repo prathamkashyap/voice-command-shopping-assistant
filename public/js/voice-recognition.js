@@ -1,3 +1,11 @@
+export function detectRestrictedContinuousVoice(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent || '');
+  const maxTouch = Number(nav?.maxTouchPoints || 0);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && maxTouch > 1);
+  const isSafariOnly = /Safari/i.test(ua) && !/Chrome|CriOS|FxiOS|EdgiOS|Android/i.test(ua);
+  return isIOS || isSafariOnly;
+}
+
 export class VoiceRecognition {
   constructor({
     onStart,
@@ -22,6 +30,7 @@ export class VoiceRecognition {
     this.state = 'idle';
     this.isListening = false;
     this.continuousMode = false;
+    this.isContinuousRestricted = detectRestrictedContinuousVoice();
     this.manualStop = false;
     this.destroyed = false;
     this.pausedForSpeech = false;
@@ -162,11 +171,18 @@ export class VoiceRecognition {
   setContinuous(enabled) {
     this.continuousMode = Boolean(enabled);
     if (this.recognition) {
-      this.recognition.continuous = this.continuousMode;
+      this.recognition.continuous = this.continuousMode && !this.isContinuousRestricted;
     }
     if (!this.continuousMode) {
       this.clearSilenceTimer();
     }
+  }
+
+  getCapabilityNote() {
+    if (this.continuousMode && this.isContinuousRestricted) {
+      return 'Tap to speak — continuous mode limited on this browser (using auto-restart)';
+    }
+    return null;
   }
 
   pauseForSpeech() {
@@ -199,7 +215,7 @@ export class VoiceRecognition {
     this.manualStop = false;
     this.pausedForSpeech = false;
     this.state = 'starting';
-    this.recognition.continuous = this.continuousMode;
+    this.recognition.continuous = this.continuousMode && !this.isContinuousRestricted;
 
     try {
       this.recognition.start();

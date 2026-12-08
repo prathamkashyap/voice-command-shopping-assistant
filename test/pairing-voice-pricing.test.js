@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { PairingManager } from '../public/js/pairing-manager.js';
-import { VoiceRecognition } from '../public/js/voice-recognition.js';
+import { VoiceRecognition, detectRestrictedContinuousVoice } from '../public/js/voice-recognition.js';
 import { ProductCatalog } from '../public/js/product-catalog.js';
 import { ShoppingList } from '../public/js/shopping-list.js';
 
@@ -112,6 +112,8 @@ describe('PairingManager, VoiceRecognition & Unit-Aware Pricing', () => {
     assert.equal(catalog.estimateItemPrice({ name: 'Milk', quantity: 500, unit: 'ml' }), 2.0);
     assert.equal(catalog.estimateItemPrice({ name: 'Apples', quantity: 250, unit: 'g' }), 1.5);
     assert.equal(catalog.estimateItemPrice({ name: 'Eggs', quantity: 6, unit: 'pcs' }), 1.8);
+    assert.equal(catalog.getDeal({ name: 'Milk', price: 4.0 })?.badge, '15% OFF');
+    assert.equal(catalog.getDeal({ name: 'Unknown', price: 4.0 }), null);
 
     const list = new ShoppingList();
     list.items = [
@@ -119,5 +121,17 @@ describe('PairingManager, VoiceRecognition & Unit-Aware Pricing', () => {
       { id: 'b', name: 'Apples', category: 'Produce', quantity: 250, unit: 'g' },
     ];
     assert.equal(list.getEstimatedTotal(catalog), 3.5);
+  });
+
+  it('detects restricted continuous voice on iOS Safari and maps dietary substitutes', () => {
+    assert.equal(detectRestrictedContinuousVoice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1', maxTouchPoints: 5 }), true);
+    assert.equal(detectRestrictedContinuousVoice({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36', maxTouchPoints: 0 }), false);
+
+    const catalog = new ProductCatalog();
+    catalog.products = [
+      { id: 1, name: 'Bread', category: 'Bakery', size: '400g', price: 2.5, keywords: ['bread'], substitutes: [] },
+      { id: 2, name: 'Multigrain Bread', category: 'Bakery', size: '400g', price: 3.2, keywords: ['bread'], substitutes: [] },
+    ];
+    assert.deepEqual(catalog.getSubstitutes('Bread').map(p => p.name), ['Multigrain Bread']);
   });
 });

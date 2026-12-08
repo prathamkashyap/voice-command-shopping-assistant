@@ -14,3 +14,8 @@ The 6-digit pairing flow lets a user link a phone and laptop shopping list using
 4. **Unpairing & Local Mode**:
    - Clicking **Leave Shared List** deletes `users/{ownerId}/members/{authUidB}` (when online), clears the local pairing key, and re-initializes `SyncManager` back to `authUidB`.
    - `Device list` (`?mode=local`) remains isolated for purely offline/local usage.
+
+## Security & Edge Cases
+- **Delete Authorization**: `pairings/{code}` deletion is permitted only to the `ownerId` or a device that has already created its `users/{ownerId}/members/{authUidB}` record, preventing arbitrary unauthenticated or outsider deletion.
+- **Concurrent Claims**: Because `claimCode()` deletes `pairings/{code}` after creating membership, a second concurrent claim either fails with `Pairing code not found or already used.` or is rejected if expired (`expiresAt <= now`).
+- **Offline Unpair**: If a guest unpairs while offline, the local pairing key is cleared immediately; the `members/{authUidB}` document can be removed later or revoked by the host.
