@@ -1,4 +1,4 @@
-import { CURRENCIES, convertFromUsd, formatMoney, getCurrencyConfig, translate } from './i18n.js';
+import { CURRENCIES, convertFromUsd, formatMessage, formatMoney, getCurrencyConfig, translate } from './i18n.js';
 import { icon } from './icons.js';
 
 export class UI {
@@ -66,6 +66,11 @@ export class UI {
       }
       this.updateCartSummary();
       this.renderSuggestions();
+      this.app?.recommendationEngine?.refreshWeeklyPlanDerivedTotals?.({
+        lang: this.currentLanguage,
+        currency: this.currentCurrency
+      });
+      this.renderWeeklyPlan();
       this.renderBudgetInsights();
     });
   }
@@ -140,6 +145,7 @@ export class UI {
     this.renderShoppingList();
     this.renderReplenishmentReminders();
     this.renderSuggestions();
+    this.renderWeeklyPlan();
     if (this.activeComparison) this.renderComparison(this.activeComparison);
     this.renderCatalogPage();
     this.renderBudgetInsights();
@@ -1163,6 +1169,11 @@ export class UI {
     if (this.app?.shoppingList) {
       this.renderReplenishmentReminders();
       this.renderSuggestions();
+      this.app?.recommendationEngine?.refreshWeeklyPlanDerivedTotals?.({
+        lang: this.currentLanguage,
+        currency: this.currentCurrency
+      });
+      this.renderWeeklyPlan();
       if (this.activeComparison) this.renderComparison(this.activeComparison);
       this.renderBudgetInsights();
       this.updateCartSummary();
@@ -1443,6 +1454,162 @@ export class UI {
       `;
       row.querySelector('.breakdown-fill').style.width = `${pct}%`;
       listEl.appendChild(row);
+    }
+  }
+
+  renderWeeklyPlan(plan = this.app?.recommendationEngine?.getWeeklyPlan?.()) {
+    const sectionEl = document.getElementById('weeklyPlanSection');
+    const staleEl = document.getElementById('weeklyPlanStaleNote');
+    const summaryEl = document.getElementById('weeklyPlanSummary');
+    const unpricedEl = document.getElementById('weeklyPlanUnpricedNote');
+    const listEl = document.getElementById('weeklyPlanList');
+    const approveBtn = document.getElementById('approveWeeklyPlanBtn');
+    if (!sectionEl || !listEl || !summaryEl) return;
+
+    if (!plan) {
+      sectionEl.hidden = true;
+      listEl.innerHTML = '';
+      summaryEl.innerHTML = '';
+      if (staleEl) {
+        staleEl.hidden = true;
+        staleEl.textContent = '';
+      }
+      if (unpricedEl) {
+        unpricedEl.hidden = true;
+        unpricedEl.textContent = '';
+      }
+      return;
+    }
+
+    const lang = this.currentLanguage;
+    sectionEl.hidden = false;
+
+    if (staleEl) {
+      if (plan.isStale) {
+        staleEl.hidden = false;
+        staleEl.textContent = translate('weeklyPlanStaleNote', lang);
+      } else {
+        staleEl.hidden = true;
+        staleEl.textContent = '';
+      }
+    }
+
+    let budgetChipHtml = '';
+    if (plan.budgetCapUsd !== null && Number.isFinite(plan.budgetCapUsd)) {
+      if (plan.budgetStatus === 'over_budget') {
+        budgetChipHtml = `<span class="weekly-plan-budget-chip is-over">${this.escapeHtml(translate('overBudgetByLabel', lang))} ${this.escapeHtml(this.formatPrice(plan.overspendUsd))}</span>`;
+      } else if (plan.budgetStatus === 'near_limit') {
+        budgetChipHtml = `<span class="weekly-plan-budget-chip is-warning">${this.escapeHtml(translate('nearLimitLabel', lang))} (${this.escapeHtml(this.formatPrice(plan.headroomUsd))})</span>`;
+      } else {
+        budgetChipHtml = `<span class="weekly-plan-budget-chip">${this.escapeHtml(this.formatPrice(plan.headroomUsd))} ${this.escapeHtml(translate('remainingLabel', lang))}</span>`;
+      }
+    }
+
+    summaryEl.innerHTML = `
+      <div class="weekly-plan-metric"><span>${this.escapeHtml(translate('weeklyPlanCostLabel', lang))}</span><strong>${this.escapeHtml(this.formatPrice(plan.planEstimatedTotalUsd))}</strong></div>
+      <div class="weekly-plan-metric"><span>${this.escapeHtml(translate('weeklyPlanExistingLabel', lang))}</span><strong>${this.escapeHtml(this.formatPrice(plan.existingListEstimatedTotalUsd))}</strong></div>
+      <div class="weekly-plan-metric"><span>${this.escapeHtml(translate('weeklyPlanProjectedLabel', lang))}</span><strong>${this.escapeHtml(this.formatPrice(plan.projectedListTotalUsd))}</strong></div>
+      ${budgetChipHtml}
+    `;
+
+    if (unpricedEl) {
+      if (plan.unpricedItemCount > 0) {
+        unpricedEl.hidden = false;
+        unpricedEl.textContent = formatMessage('weeklyPlanUnpricedNote', {
+          count: plan.unpricedItemCount,
+          names: plan.unpricedItemNames.join(', ')
+        }, lang);
+      } else {
+        unpricedEl.hidden = true;
+        unpricedEl.textContent = '';
+      }
+    }
+
+    listEl.innerHTML = '';
+    if (!plan.items || plan.items.length === 0) {
+      listEl.innerHTML = `<p class="weekly-plan-empty">${this.escapeHtml(translate('weeklyPlanEmpty', lang))}</p>`;
+      if (approveBtn) approveBtn.disabled = true;
+      return;
+    }
+
+    for (const item of plan.items) {
+      const row = document.createElement('div');
+      row.className = `weekly-plan-item ${item.included ? '' : 'is-excluded'}`;
+      row.dataset.planItemId = item.id;
+
+      const signalsHtml = (item.signalLabels || []).map((label, idx) => {
+        const sigType = item.signals?.[idx] || 'history';
+        return `<span class="suggestion-badge suggestion-badge--${this.escapeHtml(sigType)}">${this.escapeHtml(label)}</span>`;
+      }).join('');
+
+      const priceText = item.estimatedTotalUsd !== null
+        ? this.formatPrice(item.estimatedTotalUsd)
+        : translate('priceUnavailable', lang);
+
+      const swapsHtml = (item.swapOptions || []).map((opt) => {
+        const swapLabel = formatMessage('weeklyPlanSwapTo', {
+          name: opt.name,
+          savings: this.formatPrice(opt.savingsTotalUsd)
+        }, lang);
+        return `<button type="button" class="btn btn-ghost btn-sm weekly-plan-swap-btn" data-product-id="${this.escapeHtml(String(opt.productId))}">${this.escapeHtml(swapLabel)}</button>`;
+      }).join('');
+
+      row.innerHTML = `
+        <label class="weekly-plan-check-wrap">
+          <input type="checkbox" class="weekly-plan-item-check" aria-label="Include ${this.escapeHtml(item.name)} in weekly plan">
+        </label>
+        <div class="weekly-plan-item-info">
+          <div class="weekly-plan-item-title">
+            <span class="weekly-plan-item-name">${this.escapeHtml(item.name)}</span>
+            <span class="weekly-plan-item-unit">${this.escapeHtml(item.unit)}</span>
+          </div>
+          <div class="weekly-plan-item-meta">
+            <span class="suggestion-signals">${signalsHtml}</span>
+            <span class="weekly-plan-item-reason">${this.escapeHtml(item.reason)}</span>
+          </div>
+          ${swapsHtml ? `<div class="weekly-plan-swap-row">${swapsHtml}</div>` : ''}
+        </div>
+        <div class="weekly-plan-item-controls">
+          <span class="weekly-plan-item-price">${this.escapeHtml(priceText)}</span>
+          <input type="number" class="weekly-plan-qty-input" min="1" step="any" value="${this.escapeHtml(String(item.quantity))}" aria-label="Quantity for ${this.escapeHtml(item.name)}">
+          <button type="button" class="btn btn-ghost btn-sm weekly-plan-remove-btn" aria-label="${this.escapeHtml(translate('weeklyPlanRemoveBtn', lang))}: ${this.escapeHtml(item.name)}">${this.escapeHtml(translate('weeklyPlanRemoveBtn', lang))}</button>
+        </div>
+      `;
+
+      const checkbox = row.querySelector('.weekly-plan-item-check');
+      if (checkbox) {
+        checkbox.checked = Boolean(item.included);
+        checkbox.addEventListener('change', () => {
+          this.app?.toggleWeeklyPlanItem?.(item.id, checkbox.checked);
+        });
+      }
+
+      const qtyInput = row.querySelector('.weekly-plan-qty-input');
+      qtyInput?.addEventListener('change', () => {
+        const parsed = Number(qtyInput.value);
+        if (!Number.isFinite(parsed) || parsed < 1) {
+          qtyInput.value = String(item.quantity);
+          this.showToast('Quantity must be at least 1.', 'warning');
+          return;
+        }
+        this.app?.updateWeeklyPlanItemQuantity?.(item.id, parsed);
+      });
+
+      row.querySelectorAll('.weekly-plan-swap-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.app?.swapWeeklyPlanItem?.(item.id, btn.dataset.productId);
+        });
+      });
+
+      row.querySelector('.weekly-plan-remove-btn')?.addEventListener('click', () => {
+        this.app?.removeWeeklyPlanItem?.(item.id);
+      });
+
+      listEl.appendChild(row);
+    }
+
+    if (approveBtn) {
+      approveBtn.disabled = plan.includedCount === 0;
     }
   }
 }

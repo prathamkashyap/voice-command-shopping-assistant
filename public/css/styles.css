@@ -2499,3 +2499,187 @@ body {
   align-items: center;
   gap: 6px;
 }
+
+/* ============ Stage 9 Weekly Shopping Plan ============ */
+
+.weekly-plan-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.weekly-plan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.weekly-plan-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weekly-plan-title-wrap h3 {
+  display: flex;
+  align-items: center;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.weekly-plan-horizon {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.weekly-plan-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weekly-plan-stale-note,
+.weekly-plan-unpriced-note {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-light);
+  border-left: 3px solid var(--warning);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.weekly-plan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 0.8125rem;
+}
+
+.weekly-plan-summary-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.weekly-plan-summary-stat strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-plan-summary-stat.is-warning strong {
+  color: var(--warning);
+}
+
+.weekly-plan-summary-stat.is-over strong {
+  color: var(--error);
+}
+
+.weekly-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weekly-plan-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--transition), opacity var(--transition);
+}
+
+.weekly-plan-item.is-excluded {
+  opacity: 0.6;
+}
+
+.weekly-plan-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.weekly-plan-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.weekly-plan-item-name {
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.weekly-plan-item-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.weekly-plan-item-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.weekly-plan-qty-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.weekly-plan-qty-input {
+  width: 58px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-plan-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.weekly-plan-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}

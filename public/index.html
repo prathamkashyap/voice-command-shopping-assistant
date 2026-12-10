@@ -276,6 +276,15 @@
               </div>
               <div class="section-header-actions">
                 <a id="deviceListLink" class="btn btn-ghost btn-sm" href="?mode=local" hidden>Device list</a>
+                <button id="openWeeklyPlanBtn" class="btn btn-ghost btn-sm" title="Generate 7-day shopping plan" aria-label="Weekly shopping plan">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="4" width="18" height="18" rx="2"/>
+                    <line x1="16" y1="2" x2="16" y2="6"/>
+                    <line x1="8" y1="2" x2="8" y2="6"/>
+                    <line x1="3" y1="10" x2="21" y2="10"/>
+                  </svg>
+                  <span data-i18n="weeklyPlanBtn">Weekly Plan</span>
+                </button>
                 <button id="exportListBtn" class="btn btn-ghost btn-sm" title="Export or share list" aria-label="Export list">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>
@@ -338,6 +347,26 @@
               </div>
               <p class="assistant-briefing" id="assistantBriefing" hidden></p>
               <div class="suggestions-list" id="suggestionsList"></div>
+            </section>
+
+            <section class="weekly-plan-section" id="weeklyPlanSection" hidden aria-label="Weekly shopping plan">
+              <div class="weekly-plan-header">
+                <div class="weekly-plan-title-wrap">
+                  <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-list"/></svg> <span data-i18n="weeklyPlanTitle">Weekly Shopping Plan</span></h3>
+                  <span class="weekly-plan-horizon" data-i18n="weeklyPlanHorizon">7-day draft</span>
+                </div>
+                <div class="weekly-plan-header-actions">
+                  <button type="button" id="refreshWeeklyPlanBtn" class="btn btn-ghost btn-sm" data-i18n="weeklyPlanRefresh">Refresh</button>
+                  <button type="button" id="dismissWeeklyPlanBtn" class="btn btn-ghost btn-sm" data-i18n="dismissBtn">Dismiss</button>
+                </div>
+              </div>
+              <div class="weekly-plan-stale-note" id="weeklyPlanStaleNote" hidden></div>
+              <div class="weekly-plan-summary" id="weeklyPlanSummary"></div>
+              <div class="weekly-plan-unpriced-note" id="weeklyPlanUnpricedNote" hidden></div>
+              <div class="weekly-plan-list" id="weeklyPlanList"></div>
+              <div class="weekly-plan-footer">
+                <button type="button" id="approveWeeklyPlanBtn" class="btn btn-primary btn-sm" data-i18n="weeklyPlanApprove">Approve Selected</button>
+              </div>
             </section>
           </section>
 

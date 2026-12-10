@@ -204,6 +204,10 @@ class App {
     });
     document.getElementById('clearList')?.addEventListener('click', () => this.clearList());
     document.getElementById('clearCompleted')?.addEventListener('click', () => this.clearCompleted());
+    document.getElementById('openWeeklyPlanBtn')?.addEventListener('click', () => this.generateWeeklyPlan());
+    document.getElementById('refreshWeeklyPlanBtn')?.addEventListener('click', () => this.generateWeeklyPlan());
+    document.getElementById('dismissWeeklyPlanBtn')?.addEventListener('click', () => this.dismissWeeklyPlan());
+    document.getElementById('approveWeeklyPlanBtn')?.addEventListener('click', () => this.approveWeeklyPlan());
     document.getElementById('closeSearch')?.addEventListener('click', () => this.ui.hideSearchResults());
     document.getElementById('closeComparison')?.addEventListener('click', () => this.closeComparison());
     document.getElementById('language')?.addEventListener('change', (e) => {
@@ -597,6 +601,37 @@ class App {
       return true;
     }
 
+    if (/(?:approve\s+(?:the\s+)?weekly\s+plan|approve\s+(?:the\s+)?plan|confirm\s+(?:the\s+)?weekly\s+plan|weekly\s+plan\s+approve\s+karo)/.test(command) ||
+        /^(?:साप्ताहिक\s+प्लान\s+स्वीकृत\s+करो)(?:$|\s)/.test(command)) {
+      if (!this.recommendationEngine.getWeeklyPlan?.()) {
+        const plan = this.generateWeeklyPlan();
+        say(`Generated a ${plan.items.length}-item weekly plan draft. Review and approve when ready.`, 'info');
+      } else {
+        this.approveWeeklyPlan();
+      }
+      return true;
+    }
+
+    if (/(?:dismiss|cancel|close)\s+(?:the\s+)?weekly\s+plan|weekly\s+plan\s+(?:hatao|band\s+karo)/.test(command)) {
+      if (this.recommendationEngine.getWeeklyPlan?.()) {
+        this.dismissWeeklyPlan();
+      } else {
+        say('No active weekly plan draft to dismiss.', 'info');
+      }
+      return true;
+    }
+
+    if (/(?:weekly\s+shopping\s+plan|weekly\s+plan|plan\s+my\s+week|(?:create|generate|show|open|make)\s+(?:a\s+|my\s+)?weekly\s+plan|hafte\s+ka\s+plan|weekly\s+plan\s+(?:dikhao|banao|chahiye))/.test(command) ||
+        /^(?:साप्ताहिक\s+प्लान|हफ्ते\s+का\s+प्लान)(?:$|\s)/.test(command)) {
+      const plan = this.generateWeeklyPlan();
+      if (plan.items.length === 0) {
+        say('No new items needed for the next 7 days.', 'info');
+      } else {
+        say(`Weekly plan draft ready with ${plan.includedCount} selected item${plan.includedCount === 1 ? '' : 's'} (${this.ui.formatPrice(plan.planEstimatedTotalUsd)}). Review and approve to add.`, 'info');
+      }
+      return true;
+    }
+
     const comparisonQueries = this._parseComparisonCommand(text);
     if (comparisonQueries) {
       const comparison = this.recommendationEngine.compareProducts(comparisonQueries);
@@ -987,6 +1022,88 @@ class App {
     return true;
   }
 
+  generateWeeklyPlan() {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const plan = this.recommendationEngine.generateWeeklyPlan({ lang, currency });
+    this.ui.renderWeeklyPlan?.(plan);
+    return plan;
+  }
+
+  toggleWeeklyPlanItem(planItemId, included) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const plan = this.recommendationEngine.updateWeeklyPlanItem(planItemId, { included }, { lang, currency });
+    this.ui.renderWeeklyPlan?.(plan);
+    return plan;
+  }
+
+  updateWeeklyPlanItemQuantity(planItemId, quantity) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    try {
+      const plan = this.recommendationEngine.updateWeeklyPlanItem(planItemId, { quantity }, { lang, currency });
+      this.ui.renderWeeklyPlan?.(plan);
+      return plan;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      this.ui.renderWeeklyPlan?.();
+      return null;
+    }
+  }
+
+  swapWeeklyPlanItem(planItemId, replacementProductId) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    try {
+      const plan = this.recommendationEngine.swapWeeklyPlanItem(planItemId, replacementProductId, { lang, currency });
+      this.ui.renderWeeklyPlan?.(plan);
+      return plan;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      return null;
+    }
+  }
+
+  removeWeeklyPlanItem(planItemId) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const plan = this.recommendationEngine.updateWeeklyPlanItem(planItemId, { remove: true }, { lang, currency });
+    this.ui.renderWeeklyPlan?.(plan);
+    return plan;
+  }
+
+  approveWeeklyPlan() {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const result = this.recommendationEngine.approveWeeklyPlan({ lang, currency });
+    this.ui.render();
+    if (result.failedItems.length > 0) {
+      this.ui.showToast(`Added ${result.addedItems.length} item(s); ${result.failedItems.length} failed and stayed in draft.`, 'warning');
+      return result;
+    }
+    if (result.addedItems.length > 0) {
+      const msg = formatMessage('weeklyPlanApprovedToast', { added: result.addedItems.length }, lang);
+      this.ui.showToast(msg, 'success');
+      this.speak(msg);
+    } else if (result.skippedItems.length > 0) {
+      const msg = formatMessage('weeklyPlanSkippedToast', { skipped: result.skippedItems.length }, lang);
+      this.ui.showToast(msg, 'info');
+    }
+    return result;
+  }
+
+  dismissWeeklyPlan() {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const dismissed = this.recommendationEngine.dismissWeeklyPlan();
+    this.ui.renderWeeklyPlan?.(null);
+    if (dismissed) {
+      const msg = formatMessage('weeklyPlanDismissedToast', {}, lang);
+      this.ui.showToast(msg, 'info');
+    }
+    return dismissed;
+  }
+
   updateSuggestions() {
     const lang = this.ui?.currentLanguage || 'en-US';
     const currency = this.ui?.currentCurrency || 'USD';
@@ -995,6 +1112,8 @@ class App {
       : this.recommendationEngine.getSuggestions();
     this.ui.renderSuggestions(suggestions);
     this.ui.renderReplenishmentReminders?.();
+    this.recommendationEngine.refreshWeeklyPlanDerivedTotals?.({ lang, currency });
+    this.ui.renderWeeklyPlan?.();
     this.ui.renderBudgetInsights?.();
   }
 

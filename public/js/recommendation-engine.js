@@ -100,6 +100,7 @@ export class RecommendationEngine {
     this.reminderState = this.loadReminderState();
     this.budgetCap = this.loadBudgetCap();
     this.dismissedSuggestions = new Set();
+    this.weeklyPlan = null;
   }
 
   loadBasketId() {
@@ -311,6 +312,7 @@ export class RecommendationEngine {
     this.reminderState = this.loadReminderState();
     this.budgetCap = this.loadBudgetCap();
     this.dismissedSuggestions = new Set();
+    this.weeklyPlan = null;
   }
 
   leaveAccount() {
@@ -321,6 +323,7 @@ export class RecommendationEngine {
     this.reminderState = this.loadReminderState();
     this.budgetCap = this.loadBudgetCap();
     this.dismissedSuggestions = new Set();
+    this.weeklyPlan = null;
     return true;
   }
 
@@ -2755,6 +2758,636 @@ export class RecommendationEngine {
       summaryText: parts.join(' '),
       budgetSummary,
       recommendations
+    };
+  }
+
+  _captureWeeklyPlanBaseline(explicitBudgetCapUsd = undefined) {
+    const currentItems = this.shoppingList?.getAll?.() || [];
+    const listSignature = currentItems
+      .map((item) => {
+        const key = this.getProductIdentity(item) || normalizeProductName(item.name);
+        const qty = normalizePositiveNumber(item.quantity, 1);
+        const unit = String(item.unit || '').trim().toLowerCase();
+        return `${key}:${qty}:${unit}`;
+      })
+      .sort()
+      .join('|');
+    const effectiveCapUsd = explicitBudgetCapUsd !== undefined
+      ? (Number.isFinite(Number(explicitBudgetCapUsd)) && Number(explicitBudgetCapUsd) > 0 ? roundTo(Number(explicitBudgetCapUsd), 6) : null)
+      : this.getBudgetCapUsd();
+    return {
+      listSignature,
+      budgetCapUsd: effectiveCapUsd !== null ? roundTo(effectiveCapUsd, 6) : null
+    };
+  }
+
+  _getWeeklyPlanSwaps(product, quantity, existingPlanKeys = new Set()) {
+    if (!this.productCatalog || !product) return [];
+    const currentPrice = typeof product.price === 'number' && Number.isFinite(product.price) && product.price > 0
+      ? product.price
+      : null;
+    if (currentPrice === null) return [];
+
+    const catalogProducts = typeof this.productCatalog.getAll === 'function'
+      ? this.productCatalog.getAll()
+      : [];
+    if (!catalogProducts.length) return [];
+
+    const currentItems = this.shoppingList?.getAll?.() || [];
+    const currentNames = new Set(currentItems.map(i => normalizeProductName(i.name)));
+    const currentIds = new Set(
+      currentItems
+        .map(i => i.productId)
+        .filter(id => id !== null && id !== undefined && id !== '')
+        .map(id => String(id))
+    );
+
+    const currentSubNames = new Set((product.substitutes || []).map(n => normalizeProductName(n)));
+    const currentNameNorm = normalizeProductName(product.name);
+    const dummyItem = { name: product.name, productId: product.id, unit: product.size, quantity };
+
+    const options = [];
+    for (const candidate of catalogProducts) {
+      if (!candidate || candidate.id === product.id) continue;
+      const candNameNorm = normalizeProductName(candidate.name);
+      if (!candNameNorm || currentNames.has(candNameNorm)) continue;
+      if (currentIds.has(String(candidate.id))) continue;
+      const candKey = this.getProductIdentity({ productId: candidate.id, name: candidate.name });
+      if (candKey && existingPlanKeys.has(candKey)) continue;
+      if (candidate.category !== product.category) continue;
+
+      const candSubNames = new Set((candidate.substitutes || []).map(n => normalizeProductName(n)));
+      const isComparable = currentSubNames.has(candNameNorm) || candSubNames.has(currentNameNorm);
+      if (!isComparable) continue;
+      if (!this._areMeasuresCompatible(dummyItem, product, candidate)) continue;
+
+      const candPrice = typeof candidate.price === 'number' && Number.isFinite(candidate.price) && candidate.price > 0
+        ? candidate.price
+        : null;
+      if (candPrice === null || candPrice >= currentPrice) continue;
+
+      const savingsPerUnitUsd = roundTo(currentPrice - candPrice, 2);
+      if (savingsPerUnitUsd < 0.01) continue;
+      options.push({
+        product: candidate,
+        productId: candidate.id,
+        name: candidate.name,
+        unit: candidate.size || product.size || 'pcs',
+        unitPriceUsd: roundTo(candPrice, 2),
+        savingsPerUnitUsd,
+        savingsTotalUsd: roundTo(savingsPerUnitUsd * quantity, 2)
+      });
+    }
+
+    return options.sort((a, b) => (b.savingsTotalUsd - a.savingsTotalUsd) || a.name.localeCompare(b.name)).slice(0, 2);
+  }
+
+  _recalculateWeeklyPlan(plan, { lang = 'en-US', currency = 'USD' } = {}) {
+    if (!plan) return null;
+    const activeCapOverride = plan._explicitBudgetCapUsd;
+    const budgetSummary = this.getBudgetSummary(
+      activeCapOverride !== undefined ? { budgetCapUsd: activeCapOverride } : {}
+    );
+    const currentBaseline = this._captureWeeklyPlanBaseline(activeCapOverride);
+    const isStale = Boolean(
+      plan.baselineSnapshot &&
+      (plan.baselineSnapshot.listSignature !== currentBaseline.listSignature ||
+       plan.baselineSnapshot.budgetCapUsd !== currentBaseline.budgetCapUsd)
+    );
+
+    let planEstimatedTotalUsd = 0;
+    let includedCount = 0;
+    let pricedIncludedCount = 0;
+    const unpricedItemNames = [];
+
+    for (const item of plan.items) {
+      if (item.unitPriceUsd !== null && Number.isFinite(item.unitPriceUsd) && item.unitPriceUsd > 0) {
+        item.estimatedTotalUsd = roundTo(item.unitPriceUsd * item.quantity, 2);
+      } else {
+        item.estimatedTotalUsd = null;
+      }
+      if (Array.isArray(item.swapOptions) && item.unitPriceUsd !== null) {
+        for (const opt of item.swapOptions) {
+          opt.savingsTotalUsd = roundTo((item.unitPriceUsd - opt.unitPriceUsd) * item.quantity, 2);
+        }
+      }
+      if (!item.included) continue;
+      includedCount += 1;
+      if (item.estimatedTotalUsd !== null && Number.isFinite(item.estimatedTotalUsd)) {
+        pricedIncludedCount += 1;
+        planEstimatedTotalUsd += item.estimatedTotalUsd;
+      } else {
+        unpricedItemNames.push(item.name);
+      }
+    }
+
+    planEstimatedTotalUsd = roundTo(planEstimatedTotalUsd, 2);
+    const existingListEstimatedTotalUsd = budgetSummary.estimatedTotalUsd;
+    const projectedListTotalUsd = roundTo(existingListEstimatedTotalUsd + planEstimatedTotalUsd, 2);
+    const rawCapUsd = budgetSummary.rawBudgetCapUsd;
+    const budgetCapUsd = rawCapUsd !== null ? roundTo(rawCapUsd, 2) : null;
+
+    let budgetStatus = 'no_cap';
+    let headroomUsd = null;
+    let overspendUsd = 0;
+
+    if (rawCapUsd !== null && Number.isFinite(rawCapUsd) && rawCapUsd > 0) {
+      const diff = roundTo(rawCapUsd - projectedListTotalUsd, 2);
+      if (diff < 0) {
+        budgetStatus = 'over_budget';
+        headroomUsd = 0;
+        overspendUsd = roundTo(Math.abs(diff), 2);
+      } else if (diff <= rawCapUsd * DEFAULT_NEAR_LIMIT_RATIO) {
+        budgetStatus = 'near_limit';
+        headroomUsd = diff;
+      } else {
+        budgetStatus = 'under_budget';
+        headroomUsd = diff;
+      }
+    }
+
+    plan.estimatedTotalUsd = planEstimatedTotalUsd;
+    plan.planEstimatedTotalUsd = planEstimatedTotalUsd;
+    plan.existingListEstimatedTotalUsd = existingListEstimatedTotalUsd;
+    plan.projectedListTotalUsd = projectedListTotalUsd;
+    plan.includedCount = includedCount;
+    plan.totalItemCount = plan.items.length;
+    plan.pricedIncludedCount = pricedIncludedCount;
+    plan.unpricedItemCount = unpricedItemNames.length;
+    plan.unpricedItemNames = unpricedItemNames;
+    plan.existingUnpricedItemCount = budgetSummary.unpricedItemCount;
+    plan.existingUnpricedItemNames = budgetSummary.unpricedItemNames;
+    plan.totalUnpricedItemCount = unpricedItemNames.length + budgetSummary.unpricedItemCount;
+    plan.hasUnpricedItems = plan.totalUnpricedItemCount > 0;
+    plan.budgetCapUsd = budgetCapUsd;
+    plan.budgetStatus = budgetStatus;
+    plan.headroomUsd = headroomUsd;
+    plan.overspendUsd = overspendUsd;
+    plan.isStale = isStale;
+    plan.lang = lang;
+    plan.currency = currency;
+    plan.updatedAt = Date.now();
+    return plan;
+  }
+
+  generateWeeklyPlan({
+    now = Date.now(),
+    horizonDays = 7,
+    windowDays = DEFAULT_WINDOW_DAYS,
+    budgetCapUsd = undefined,
+    lang = 'en-US',
+    currency = 'USD',
+    maxItems = 10
+  } = {}) {
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const safeHorizonDays = normalizePositiveNumber(horizonDays, 7);
+    const safeWindowDays = normalizePositiveNumber(windowDays, DEFAULT_WINDOW_DAYS);
+    const safeMaxItems = normalizeNonNegativeNumber(maxItems, 10);
+    const explicitCap = budgetCapUsd !== undefined
+      ? (Number.isFinite(Number(budgetCapUsd)) && Number(budgetCapUsd) > 0 ? Number(budgetCapUsd) : null)
+      : undefined;
+
+    const currentItems = this.shoppingList?.getAll?.() || [];
+    const statsByKey = new Map(
+      this.getAllProductStats({ includeLegacy: false, windowDays: safeWindowDays, now: safeNow })
+        .map(s => [s.productKey, s])
+    );
+
+    const suppressedReminderKeys = new Set(
+      this.getReplenishmentReminders({
+        now: safeNow,
+        limit: 100,
+        includeSnoozed: true,
+        includeDismissed: true,
+        excludeCurrentList: false
+      })
+        .filter(r => r.reminderStatus === 'snoozed' || r.reminderStatus === 'dismissed')
+        .map(r => r.productKey)
+    );
+
+    const candidates = new Map();
+
+    const upsertCandidate = ({ product, productKey, name, category, unit, productId, signal, score, reason }) => {
+      const resolvedProduct = product ||
+        (productId != null && this.productCatalog?.getById?.(productId)) ||
+        this.productCatalog?.findBestMatch?.(name) ||
+        null;
+      const resolvedName = resolvedProduct?.name || String(name || '').trim();
+      if (!resolvedName) return null;
+      const normName = normalizeProductName(resolvedName);
+      if (this.dismissedSuggestions.has(normName)) return null;
+
+      const entryObj = {
+        productId: resolvedProduct?.id ?? productId ?? null,
+        name: resolvedName
+      };
+      const resolvedKey = productKey || this.getProductIdentity(entryObj);
+      if (!resolvedKey || suppressedReminderKeys.has(resolvedKey)) return null;
+      if (this._isItemOnCurrentList(entryObj)) return null;
+
+      if (!candidates.has(resolvedKey)) {
+        const stats = statsByKey.get(resolvedKey);
+        let estimatedQty = 1;
+        if (stats && stats.purchaseOccasions > 0 && Number.isFinite(stats.totalQuantity)) {
+          const avgQty = stats.totalQuantity / stats.purchaseOccasions;
+          if (Number.isFinite(avgQty) && avgQty >= 1) {
+            estimatedQty = roundTo(avgQty, 2);
+          }
+        }
+        const resolvedUnit = resolvedProduct?.size || unit || 'pcs';
+        const rawPrice = typeof resolvedProduct?.price === 'number' && Number.isFinite(resolvedProduct.price) && resolvedProduct.price > 0
+          ? roundTo(resolvedProduct.price, 2)
+          : null;
+
+        candidates.set(resolvedKey, {
+          id: `plan_${resolvedKey}`,
+          productKey: resolvedKey,
+          productId: resolvedProduct?.id ?? productId ?? null,
+          product: resolvedProduct,
+          name: resolvedName,
+          category: resolvedProduct?.category || category || this.productCatalog?.inferCategory?.(resolvedName) || 'Other',
+          quantity: estimatedQty,
+          unit: resolvedUnit,
+          unitPriceUsd: rawPrice,
+          estimatedTotalUsd: rawPrice !== null ? roundTo(rawPrice * estimatedQty, 2) : null,
+          priorityScore: 0,
+          signals: [],
+          signalLabels: [],
+          reason: reason || translate('weeklyPlanReasonContextual', lang),
+          included: true,
+          swapOptions: []
+        });
+      }
+
+      const cand = candidates.get(resolvedKey);
+      if (!cand.signals.includes(signal)) {
+        cand.signals.push(signal);
+        cand.signalLabels.push(this._formatSignalLabel(signal, lang));
+      }
+      if (score > cand.priorityScore) {
+        cand.priorityScore = score;
+        if (reason) cand.reason = reason;
+      } else if (cand.signals.length > 1) {
+        cand.priorityScore += 6;
+      }
+      return cand;
+    };
+
+    // 1. Replenishment predictions due within horizonDays (or overdue)
+    const predictions = this.getReplenishmentPredictions({
+      now: safeNow,
+      dueSoonDays: safeHorizonDays,
+      includeInsufficient: false,
+      excludeCurrentList: true
+    });
+    for (const pred of predictions) {
+      if (!pred.isProactiveEligible) continue;
+      const interval = Math.max(1, Math.round(pred.medianIntervalDays || safeHorizonDays));
+      const isOverdue = pred.dueStatus === 'overdue';
+      const days = isOverdue
+        ? Math.max(1, Math.round(pred.daysOverdue || 1))
+        : Math.max(0, Math.round(pred.daysUntilDue || 0));
+      const reason = formatMessage(
+        isOverdue ? 'weeklyPlanReasonOverdue' : 'weeklyPlanReasonDue',
+        { days, interval },
+        lang
+      );
+      const score = isOverdue
+        ? 95 + Math.min(15, Math.round(pred.daysOverdue || 0))
+        : 80 + Math.max(0, Math.round((safeHorizonDays - Math.max(0, pred.daysUntilDue || 0)) * 2));
+      upsertCandidate({
+        productKey: pred.productKey,
+        productId: pred.productId,
+        name: pred.name,
+        category: pred.category,
+        signal: 'replenishment',
+        score,
+        reason
+      });
+    }
+
+    // 2. Frequent staples (2+ purchases in window)
+    const frequentItems = this.getFrequentItems({
+      includeLegacy: false,
+      windowDays: safeWindowDays,
+      limit: 12,
+      excludeCurrentList: true,
+      now: safeNow
+    });
+    for (const freq of frequentItems) {
+      if (freq.purchasesInWindow < 2) continue;
+      const reason = formatMessage('weeklyPlanReasonStaple', {
+        count: freq.purchasesInWindow,
+        window: safeWindowDays
+      }, lang);
+      upsertCandidate({
+        productKey: freq.productKey,
+        productId: freq.productId,
+        name: freq.name,
+        category: freq.category,
+        signal: 'history',
+        score: 60 + Math.min(20, Math.round((freq.recencyScore || 0) * 0.2)),
+        reason
+      });
+    }
+
+    // 3. Co-occurrence companions anchored on current list + already-selected plan staples
+    const anchorItems = [
+      ...currentItems,
+      ...[...candidates.values()].map(c => ({ productId: c.productId, name: c.name }))
+    ];
+    const complementary = this.getComplementaryItems({
+      anchorItems,
+      excludeCurrentList: true,
+      limit: 8,
+      now: safeNow
+    });
+    for (const comp of complementary) {
+      const reason = formatMessage('weeklyPlanReasonCooccurrence', {
+        anchor: comp.anchorName,
+        pct: Math.round((comp.confidence || 0) * 100)
+      }, lang);
+      upsertCandidate({
+        productKey: comp.productKey,
+        productId: comp.productId,
+        name: comp.name,
+        category: comp.category,
+        signal: 'cooccurrence',
+        score: 52 + Math.min(20, Math.round((comp.confidence || 0.35) * 25)),
+        reason
+      });
+    }
+
+    // 4. Contextual recommendations (add actions)
+    const contextual = this.getContextualRecommendations({
+      now: safeNow,
+      windowDays: safeWindowDays,
+      budgetCapUsd: explicitCap,
+      lang,
+      currency,
+      limit: 8
+    });
+    for (const rec of contextual) {
+      if (rec.actionType !== 'add' || !rec.product) continue;
+      upsertCandidate({
+        product: rec.product,
+        name: rec.product.name,
+        category: rec.product.category,
+        signal: rec.signals?.[0] || rec.type || 'history',
+        score: Math.min(78, Math.round((rec.score || 30) * 0.75)),
+        reason: rec.reason || translate('weeklyPlanReasonContextual', lang)
+      });
+    }
+
+    const sorted = [...candidates.values()]
+      .sort((a, b) => (b.priorityScore - a.priorityScore) || a.name.localeCompare(b.name))
+      .slice(0, safeMaxItems);
+
+    const planKeys = new Set(sorted.map(item => item.productKey));
+    for (const item of sorted) {
+      if (item.product) {
+        item.swapOptions = this._getWeeklyPlanSwaps(item.product, item.quantity, planKeys);
+      }
+    }
+
+    // Budget-aware initial selection: keep total within remaining headroom when cap is set
+    const budgetSummary = this.getBudgetSummary(explicitCap !== undefined ? { budgetCapUsd: explicitCap } : {});
+    const effectiveCapUsd = budgetSummary.rawBudgetCapUsd;
+    if (effectiveCapUsd !== null && Number.isFinite(effectiveCapUsd) && effectiveCapUsd > 0) {
+      const remainingHeadroom = roundTo(effectiveCapUsd - budgetSummary.estimatedTotalUsd, 2);
+      let runningPlanCost = 0;
+      for (const item of sorted) {
+        if (item.estimatedTotalUsd !== null && Number.isFinite(item.estimatedTotalUsd)) {
+          if (roundTo(runningPlanCost + item.estimatedTotalUsd, 2) <= remainingHeadroom) {
+            item.included = true;
+            runningPlanCost = roundTo(runningPlanCost + item.estimatedTotalUsd, 2);
+          } else {
+            item.included = false;
+          }
+        } else {
+          item.included = true;
+        }
+      }
+    }
+
+    const plan = {
+      id: makeId(),
+      horizonDays: safeHorizonDays,
+      generatedAt: safeNow,
+      updatedAt: safeNow,
+      _explicitBudgetCapUsd: explicitCap,
+      baselineSnapshot: this._captureWeeklyPlanBaseline(explicitCap),
+      items: sorted
+    };
+
+    this._recalculateWeeklyPlan(plan, { lang, currency });
+    this.weeklyPlan = plan;
+    return this.getWeeklyPlan();
+  }
+
+  getWeeklyPlan() {
+    if (!this.weeklyPlan) return null;
+    return {
+      ...this.weeklyPlan,
+      items: this.weeklyPlan.items.map(item => ({
+        ...item,
+        signals: [...item.signals],
+        signalLabels: [...item.signalLabels],
+        swapOptions: (item.swapOptions || []).map(opt => ({ ...opt }))
+      })),
+      unpricedItemNames: [...(this.weeklyPlan.unpricedItemNames || [])],
+      existingUnpricedItemNames: [...(this.weeklyPlan.existingUnpricedItemNames || [])]
+    };
+  }
+
+  dismissWeeklyPlan() {
+    const hadPlan = Boolean(this.weeklyPlan);
+    this.weeklyPlan = null;
+    return hadPlan;
+  }
+
+  refreshWeeklyPlanDerivedTotals({ lang = 'en-US', currency = 'USD' } = {}) {
+    if (!this.weeklyPlan) return null;
+    this._recalculateWeeklyPlan(this.weeklyPlan, { lang, currency });
+    return this.getWeeklyPlan();
+  }
+
+  updateWeeklyPlanItem(planItemId, { included, quantity, remove } = {}, { lang = 'en-US', currency = 'USD' } = {}) {
+    if (!this.weeklyPlan) return null;
+    const idx = this.weeklyPlan.items.findIndex(item => item.id === planItemId || item.productKey === planItemId);
+    if (idx === -1) return null;
+
+    if (remove === true) {
+      this.weeklyPlan.items.splice(idx, 1);
+      this._recalculateWeeklyPlan(this.weeklyPlan, { lang, currency });
+      return this.getWeeklyPlan();
+    }
+
+    const item = this.weeklyPlan.items[idx];
+    if (included !== undefined) {
+      item.included = Boolean(included);
+    }
+    if (quantity !== undefined) {
+      const numericQty = Number(quantity);
+      if (!Number.isFinite(numericQty) || numericQty < 1) {
+        throw new Error('Weekly plan quantity must be a finite number greater than or equal to 1.');
+      }
+      item.quantity = roundTo(numericQty, 2);
+    }
+
+    this._recalculateWeeklyPlan(this.weeklyPlan, { lang, currency });
+    return this.getWeeklyPlan();
+  }
+
+  swapWeeklyPlanItem(planItemId, replacementProductOrId, { lang = 'en-US', currency = 'USD' } = {}) {
+    if (!this.weeklyPlan) return null;
+    const item = this.weeklyPlan.items.find(entry => entry.id === planItemId || entry.productKey === planItemId);
+    if (!item) return null;
+
+    const replacement = (typeof replacementProductOrId === 'object' && replacementProductOrId !== null)
+      ? replacementProductOrId
+      : this.productCatalog?.getById?.(replacementProductOrId);
+    if (!replacement || !replacement.name) {
+      throw new Error('Replacement product not found.');
+    }
+    const repPrice = typeof replacement.price === 'number' && Number.isFinite(replacement.price) && replacement.price > 0
+      ? roundTo(replacement.price, 2)
+      : null;
+    if (repPrice === null) {
+      throw new Error('Replacement product must have a valid positive price.');
+    }
+    if (item.product && !this._areMeasuresCompatible(item, item.product, replacement)) {
+      throw new Error('Replacement product has an incompatible unit dimension.');
+    }
+    if (this._isItemOnCurrentList({ productId: replacement.id, name: replacement.name })) {
+      throw new Error(`${replacement.name} is already on your shopping list.`);
+    }
+
+    const newKey = this.getProductIdentity({ productId: replacement.id, name: replacement.name });
+    const duplicateInPlan = this.weeklyPlan.items.some(other => other.id !== item.id && other.productKey === newKey);
+    if (duplicateInPlan) {
+      throw new Error(`${replacement.name} is already in your weekly plan.`);
+    }
+
+    item.swappedFrom = item.name;
+    item.product = replacement;
+    item.productId = replacement.id ?? null;
+    item.productKey = newKey;
+    item.name = replacement.name;
+    item.category = replacement.category || item.category;
+    item.unit = replacement.size || item.unit;
+    item.unitPriceUsd = repPrice;
+    item.estimatedTotalUsd = roundTo(repPrice * item.quantity, 2);
+    const planKeys = new Set(this.weeklyPlan.items.map(entry => entry.productKey));
+    item.swapOptions = this._getWeeklyPlanSwaps(replacement, item.quantity, planKeys);
+
+    this._recalculateWeeklyPlan(this.weeklyPlan, { lang, currency });
+    return this.getWeeklyPlan();
+  }
+
+  approveWeeklyPlan({ now = Date.now(), lang = 'en-US', currency = 'USD' } = {}) {
+    if (!this.weeklyPlan) {
+      return {
+        approved: false,
+        partial: false,
+        reason: 'no_plan',
+        wasStale: false,
+        addedItems: [],
+        skippedItems: [],
+        failedItems: [],
+        remainingPlan: null
+      };
+    }
+
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    this._recalculateWeeklyPlan(this.weeklyPlan, { lang, currency });
+    const wasStale = Boolean(this.weeklyPlan.isStale);
+
+    const selectedItems = this.weeklyPlan.items.filter(item => item.included);
+    const currentList = [...(this.shoppingList?.getAll?.() || [])];
+    const addedItems = [];
+    const skippedItems = [];
+    const failedItems = [];
+    const resolvedPlanIds = new Set();
+
+    for (const planItem of selectedItems) {
+      const targetKey = this.getProductIdentity(planItem);
+      const targetName = normalizeProductName(planItem.name);
+      const alreadyOnList = currentList.some(existing => {
+        if (planItem.productId != null && existing.productId != null && String(planItem.productId) === String(existing.productId)) {
+          return true;
+        }
+        if (targetKey && this.getProductIdentity(existing) === targetKey) {
+          return true;
+        }
+        return normalizeProductName(existing.name) === targetName;
+      });
+
+      if (alreadyOnList) {
+        skippedItems.push(planItem);
+        resolvedPlanIds.add(planItem.id);
+        continue;
+      }
+
+      const qty = Number(planItem.quantity);
+      if (!Number.isFinite(qty) || qty < 1) {
+        failedItems.push({ item: planItem, error: 'Invalid quantity' });
+        continue;
+      }
+
+      const newItem = {
+        id: makeId(),
+        name: planItem.name,
+        category: planItem.category || 'Other',
+        quantity: roundTo(qty, 2),
+        unit: planItem.unit || 'pcs',
+        productId: planItem.productId ?? undefined,
+        completed: false
+      };
+
+      try {
+        const result = this.shoppingList.add(newItem);
+        if (result === false) {
+          failedItems.push({ item: planItem, error: 'Failed to add item to shopping list' });
+          continue;
+        }
+      } catch (err) {
+        failedItems.push({ item: planItem, error: err?.message || 'Failed to add item to shopping list' });
+        continue;
+      }
+
+      currentList.push(newItem);
+      addedItems.push(newItem);
+      resolvedPlanIds.add(planItem.id);
+
+      if (planItem.signals.includes('replenishment')) {
+        this.markReminderAdded(planItem.productKey, { now: safeNow });
+      }
+    }
+
+    if (failedItems.length > 0) {
+      this.weeklyPlan.items = this.weeklyPlan.items.filter(item => !resolvedPlanIds.has(item.id));
+      this._recalculateWeeklyPlan(this.weeklyPlan, { lang, currency });
+      return {
+        approved: false,
+        partial: addedItems.length > 0,
+        wasStale,
+        addedItems,
+        skippedItems,
+        failedItems,
+        remainingPlan: this.getWeeklyPlan()
+      };
+    }
+
+    this.weeklyPlan = null;
+    return {
+      approved: true,
+      partial: false,
+      wasStale,
+      addedItems,
+      skippedItems,
+      failedItems: [],
+      remainingPlan: null
     };
   }
 }
