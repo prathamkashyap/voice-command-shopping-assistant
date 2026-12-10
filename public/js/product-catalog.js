@@ -177,7 +177,13 @@ export class ProductCatalog {
     if (!matched || typeof matched.price !== 'number') return null;
 
     const qty = Number(item?.quantity) || 1;
-    const itemMeasure = this.parseMeasure(`${qty} ${item?.unit || ''}`);
+    let itemMeasure = this.parseMeasure(`${qty} ${item?.unit || ''}`);
+    if (!itemMeasure && item?.unit) {
+      const unitMeasure = this.parseMeasure(item.unit);
+      if (unitMeasure) {
+        itemMeasure = { value: unitMeasure.value * qty, dim: unitMeasure.dim };
+      }
+    }
     const packMeasure = this.parseMeasure(matched.size);
 
     if (itemMeasure && packMeasure && itemMeasure.dim === packMeasure.dim && packMeasure.value > 0) {

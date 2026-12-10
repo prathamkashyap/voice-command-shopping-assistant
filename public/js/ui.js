@@ -1,4 +1,4 @@
-import { CURRENCIES, formatMoney, translate } from './i18n.js';
+import { CURRENCIES, convertFromUsd, formatMoney, getCurrencyConfig, translate } from './i18n.js';
 import { icon } from './icons.js';
 
 export class UI {
@@ -43,24 +43,48 @@ export class UI {
 
   initBudgetCap() {
     if (!this.budgetCapInputEl) return;
-    try {
-      const savedCap = localStorage.getItem('voice_shopping_budget_cap');
-      if (savedCap) {
-        this.budgetCapInputEl.value = savedCap;
-      }
-    } catch {
-      // Ignore storage errors
-    }
+    this.syncBudgetCapInput();
     this.budgetCapInputEl.addEventListener('input', () => {
-      try {
-        const val = this.budgetCapInputEl.value.trim();
-        if (val) localStorage.setItem('voice_shopping_budget_cap', val);
-        else localStorage.removeItem('voice_shopping_budget_cap');
-      } catch {
-        // Ignore storage errors
+      const val = this.budgetCapInputEl.value.trim();
+      const engine = this.app?.recommendationEngine;
+      if (!val) {
+        engine?.clearBudgetCap?.();
+      } else {
+        const numeric = Number(val);
+        if (Number.isFinite(numeric) && numeric > 0) {
+          try {
+            engine?.setBudgetCap?.(numeric, this.currentCurrency);
+          } catch (err) {
+            this.showToast(err.message, 'warning');
+          }
+        } else {
+          engine?.clearBudgetCap?.();
+        }
       }
       this.updateCartSummary();
+      this.renderSuggestions();
+      this.renderBudgetInsights();
     });
+  }
+
+  syncBudgetCapInput({ force = false } = {}) {
+    if (!this.budgetCapInputEl) return;
+    if (!force && document.activeElement === this.budgetCapInputEl) return;
+    const engine = this.app?.recommendationEngine;
+    const cap = engine?.getBudgetCap?.();
+    if (!cap) {
+      this.budgetCapInputEl.value = '';
+      return;
+    }
+    const converted = engine.getBudgetCapInCurrency?.(this.currentCurrency);
+    if (converted === null || !Number.isFinite(converted)) {
+      this.budgetCapInputEl.value = '';
+      return;
+    }
+    const cfg = getCurrencyConfig(this.currentCurrency) || CURRENCIES.USD;
+    this.budgetCapInputEl.value = cfg.decimals === 0
+      ? String(Math.round(converted))
+      : converted.toFixed(cfg.decimals);
   }
 
   initModalDismissal() {
@@ -109,6 +133,7 @@ export class UI {
   }
 
   render() {
+    this.syncBudgetCapInput();
     this.renderShoppingList();
     this.renderReplenishmentReminders();
     this.renderSuggestions();
@@ -202,31 +227,60 @@ export class UI {
   updateCartSummary() {
     const totalItems = this.app.shoppingList.totalItems;
     const completedCount = this.app.shoppingList.completedCount;
-    const estimatedTotal = this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
+    const summary = this.app.recommendationEngine?.getBudgetSummary?.();
+    const estimatedTotal = summary
+      ? summary.estimatedTotalUsd
+      : this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
 
-    const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
+    const cfg = getCurrencyConfig(this.currentCurrency) || CURRENCIES.USD;
 
     if (this.budgetTotalEl) {
       this.budgetTotalEl.textContent = this.formatPrice(estimatedTotal);
     }
 
     if (this.budgetRemainingEl) {
-      const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
       this.budgetRemainingEl.classList.remove('is-warning', 'is-over');
-      if (Number.isFinite(rawCap) && rawCap > 0) {
-        const convertedTotal = estimatedTotal * cfg.rate;
-        const diff = rawCap - convertedTotal;
-        if (diff < 0) {
-          this.budgetRemainingEl.textContent = `Over by ${cfg.symbol}${Math.abs(diff).toFixed(cfg.decimals)}`;
+      const capUsd = summary?.rawBudgetCapUsd ?? null;
+      if (capUsd !== null && Number.isFinite(capUsd) && capUsd > 0) {
+        if (summary.status === 'over_budget') {
+          this.budgetRemainingEl.textContent = `Over by ${this.formatPrice(summary.overspendUsd)}`;
           this.budgetRemainingEl.classList.add('is-over');
         } else {
-          this.budgetRemainingEl.textContent = `${cfg.symbol}${diff.toFixed(cfg.decimals)} remaining`;
-          if (diff <= rawCap * 0.15) {
+          this.budgetRemainingEl.textContent = `${this.formatPrice(summary.headroomUsd)} remaining`;
+          if (summary.status === 'near_limit') {
             this.budgetRemainingEl.classList.add('is-warning');
           }
         }
       } else {
-        this.budgetRemainingEl.textContent = translate('noCapSet', this.currentLanguage);
+        const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
+        if (Number.isFinite(rawCap) && rawCap > 0) {
+          const convertedTotal = estimatedTotal * cfg.rate;
+          const diff = rawCap - convertedTotal;
+          if (diff < 0) {
+            this.budgetRemainingEl.textContent = `Over by ${cfg.symbol}${Math.abs(diff).toFixed(cfg.decimals)}`;
+            this.budgetRemainingEl.classList.add('is-over');
+          } else {
+            this.budgetRemainingEl.textContent = `${cfg.symbol}${diff.toFixed(cfg.decimals)} remaining`;
+            if (diff <= rawCap * 0.15) {
+              this.budgetRemainingEl.classList.add('is-warning');
+            }
+          }
+        } else {
+          this.budgetRemainingEl.textContent = translate('noCapSet', this.currentLanguage);
+        }
+      }
+    }
+
+    const unpricedNoteEl = document.getElementById('budgetUnpricedNote');
+    if (unpricedNoteEl) {
+      if (summary && summary.unpricedItemCount > 0) {
+        const preview = summary.unpricedItemNames.slice(0, 3).join(', ');
+        const extra = summary.unpricedItemCount > 3 ? ', …' : '';
+        unpricedNoteEl.hidden = false;
+        unpricedNoteEl.textContent = `Estimate excludes ${summary.unpricedItemCount} unpriced item${summary.unpricedItemCount === 1 ? '' : 's'} (${preview}${extra}) — not counted as free.`;
+      } else {
+        unpricedNoteEl.hidden = true;
+        unpricedNoteEl.textContent = '';
       }
     }
 
@@ -400,8 +454,13 @@ export class UI {
         history: 'Based on history',
         complementary: 'Frequently bought together',
         seasonal: 'Seasonal highlight',
-        substitute: 'Smart substitute'
+        substitute: 'Smart substitute',
+        budget_swap: 'Budget swap'
       };
+      const isSwap = suggestion.type === 'budget_swap' && suggestion.metadata?.swap;
+      const budgetNoteHtml = suggestion.budgetNote
+        ? `<span class="suggestion-budget-note suggestion-budget-note--${this.escapeHtml(suggestion.budgetFit || 'fits')}">${this.escapeHtml(suggestion.budgetNote)}</span>`
+        : '';
 
       div.innerHTML = `
         <div class="suggestion-info">
@@ -409,15 +468,20 @@ export class UI {
           <div class="suggestion-meta">
             <span class="suggestion-badge">${typeLabels[suggestion.type] || 'Suggestion'}</span>
             <span class="suggestion-reason">${this.escapeHtml(suggestion.reason)}</span>
+            ${budgetNoteHtml}
           </div>
         </div>
         <div class="suggestion-side">
           <span class="suggestion-price">${this.escapeHtml(this.formatPrice(suggestion.product.price))}</span>
-          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>Add</span></button>
+          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>${isSwap ? 'Swap' : 'Add'}</span></button>
         </div>
       `;
 
       div.querySelector('button').addEventListener('click', () => {
+        if (isSwap) {
+          this.app.applyBudgetSwap?.(suggestion.metadata.swap);
+          return;
+        }
         const newItem = {
           id: crypto.randomUUID(),
           name: suggestion.product.name,
@@ -430,6 +494,7 @@ export class UI {
         this.app.shoppingList.add(newItem);
         this.renderShoppingList();
         this.renderSuggestions();
+        this.renderBudgetInsights();
         this.showToast(`Added ${suggestion.product.name}`, 'success');
         this.app.speak(`Added ${suggestion.product.name}`);
       });
@@ -911,6 +976,7 @@ export class UI {
       // Ignore storage errors
     }
     this.updateFxBadge();
+    this.syncBudgetCapInput({ force: true });
     this.render();
   }
 
@@ -1060,16 +1126,86 @@ export class UI {
     const totalEl = document.getElementById('insightTotal');
     const capEl = document.getElementById('insightCap');
     const countEl = document.getElementById('insightCount');
+    const metaEl = document.getElementById('insightBudgetMeta');
+    const capStatusEl = document.getElementById('insightCapStatus');
+    const unpricedEl = document.getElementById('insightUnpricedNote');
+    const swapsSectionEl = document.getElementById('budgetSwapsSection');
+    const swapsListEl = document.getElementById('budgetSwapsList');
     const listEl = document.getElementById('categoryBreakdownList');
     if (!this.app?.shoppingList || !this.app?.productCatalog) return;
 
-    const estimatedTotal = this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
-    const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
-    const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
+    const summary = this.app.recommendationEngine?.getBudgetSummary?.();
+    const estimatedTotal = summary
+      ? summary.estimatedTotalUsd
+      : this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
 
     if (totalEl) totalEl.textContent = this.formatPrice(estimatedTotal);
-    if (capEl) capEl.textContent = Number.isFinite(rawCap) && rawCap > 0 ? `${cfg.symbol}${rawCap.toFixed(cfg.decimals)}` : translate('noCapSet', this.currentLanguage);
+    if (metaEl && summary) {
+      metaEl.textContent = `Remaining: ${this.formatPrice(summary.remainingListEstimatedTotalUsd)} • Completed: ${this.formatPrice(summary.completedEstimatedTotalUsd)}`;
+    }
+
+    if (capEl) {
+      if (summary && summary.rawBudgetCapUsd !== null) {
+        capEl.textContent = this.formatPrice(summary.rawBudgetCapUsd);
+      } else {
+        capEl.textContent = translate('noCapSet', this.currentLanguage);
+      }
+    }
+
+    if (capStatusEl) {
+      capStatusEl.classList.remove('is-warning', 'is-over');
+      if (!summary || summary.status === 'no_cap') {
+        capStatusEl.textContent = '';
+      } else if (summary.status === 'over_budget') {
+        capStatusEl.textContent = `Over budget by ${this.formatPrice(summary.overspendUsd)}`;
+        capStatusEl.classList.add('is-over');
+      } else if (summary.status === 'near_limit') {
+        capStatusEl.textContent = `Near limit (${this.formatPrice(summary.headroomUsd)} left)`;
+        capStatusEl.classList.add('is-warning');
+      } else {
+        capStatusEl.textContent = `${this.formatPrice(summary.headroomUsd)} remaining`;
+      }
+    }
+
     if (countEl) countEl.textContent = String(this.app.shoppingList.totalItems);
+    if (unpricedEl) {
+      if (summary && summary.unpricedItemCount > 0) {
+        unpricedEl.hidden = false;
+        unpricedEl.textContent = `${summary.unpricedItemCount} unpriced (${summary.unpricedItemNames.slice(0, 3).join(', ')})`;
+      } else {
+        unpricedEl.hidden = true;
+        unpricedEl.textContent = '';
+      }
+    }
+
+    if (swapsSectionEl && swapsListEl) {
+      const swaps = this.app.recommendationEngine?.getBudgetSwaps?.({ limit: 4 }) || [];
+      if (swaps.length === 0) {
+        swapsSectionEl.hidden = true;
+        swapsListEl.innerHTML = '';
+      } else {
+        swapsSectionEl.hidden = false;
+        swapsListEl.innerHTML = '';
+        for (const swap of swaps) {
+          const row = document.createElement('div');
+          row.className = 'budget-swap-row';
+          row.innerHTML = `
+            <div class="budget-swap-info">
+              <div class="budget-swap-title">${this.escapeHtml(swap.currentItem.name)} → ${this.escapeHtml(swap.replacementProduct.name)}</div>
+              <div class="budget-swap-meta">
+                <span>${this.escapeHtml(this.formatPrice(swap.currentCostUsd))} → ${this.escapeHtml(this.formatPrice(swap.replacementCostUsd))}</span>
+                <span class="budget-swap-savings"> • Save ${this.escapeHtml(this.formatPrice(swap.savingsUsd))}</span>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm budget-swap-btn">Swap</button>
+          `;
+          row.querySelector('.budget-swap-btn')?.addEventListener('click', () => {
+            this.app.applyBudgetSwap?.(swap);
+          });
+          swapsListEl.appendChild(row);
+        }
+      }
+    }
 
     if (!listEl) return;
     const byCategory = new Map();
@@ -1077,13 +1213,17 @@ export class UI {
       const matched = item.productId
         ? this.app.productCatalog.getById(item.productId)
         : this.app.productCatalog.findBestMatch(item.name);
-      const cost = matched && typeof matched.price === 'number' ? matched.price * item.quantity : 0;
+      const estimated = typeof this.app.productCatalog.estimateItemPrice === 'function'
+        ? this.app.productCatalog.estimateItemPrice(item, matched)
+        : (matched && typeof matched.price === 'number' ? matched.price * item.quantity : null);
+      const cost = typeof estimated === 'number' && Number.isFinite(estimated) ? estimated : 0;
+      if (cost <= 0) continue;
       const cat = item.category || 'Other';
       byCategory.set(cat, (byCategory.get(cat) || 0) + cost);
     }
     listEl.innerHTML = '';
     if (byCategory.size === 0) {
-      listEl.innerHTML = '<p class="no-results">Add items to your list to see category spend.</p>';
+      listEl.innerHTML = '<p class="no-results">Add priced items to your list to see category spend.</p>';
       return;
     }
     const maxSpend = Math.max(...byCategory.values(), 0.01);

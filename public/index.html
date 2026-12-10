@@ -264,6 +264,7 @@
               <span class="budget-remaining" id="budgetRemaining" data-i18n="noCapSet">No cap set</span>
             </div>
             <div class="fx-rate-note" id="fxRateNote"></div>
+            <div class="budget-unpriced-note" id="budgetUnpricedNote" hidden></div>
           </section>
         </div>
 
@@ -382,15 +383,23 @@
           <div class="card kpi-card">
             <span class="budget-caption" data-i18n="estimatedTotal">Estimated Total</span>
             <span class="budget-value" id="insightTotal">$0.00</span>
+            <span class="budget-kpi-sub" id="insightBudgetMeta"></span>
           </div>
           <div class="card kpi-card">
             <span class="budget-caption" data-i18n="budgetCapLabel">Budget Cap</span>
             <span class="budget-value" id="insightCap">—</span>
+            <span class="budget-kpi-sub" id="insightCapStatus"></span>
           </div>
           <div class="card kpi-card">
             <span class="budget-caption">Items in List</span>
             <span class="budget-value" id="insightCount">0</span>
+            <span class="budget-kpi-sub" id="insightUnpricedNote" hidden></span>
           </div>
+        </div>
+        <div class="card page-banner" id="budgetSwapsSection" hidden>
+          <h3>Cheaper Comparable Swaps</h3>
+          <p class="page-subtitle">Optional savings based on normalized unit price. Items are only swapped when you approve.</p>
+          <div class="budget-swaps-list" id="budgetSwapsList"></div>
         </div>
         <div class="card page-banner">
           <h3 data-i18n="categoryBreakdown">Spend by Category</h3>

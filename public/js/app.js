@@ -475,9 +475,31 @@ class App {
       return true;
     }
 
-    if (/^(?:what'?s|what is|show|calculate)?\s*(?:the\s+)?(?:total|cost|estimate|budget)\b/.test(command)) {
-      const total = this.shoppingList.getEstimatedTotal(this.productCatalog);
-      say(`Estimated total is $${total.toFixed(2)}`, 'success');
+    if (/^(?:what'?s|what is|show|calculate)?\s*(?:(?:the|my)\s+)?(?:total|cost|estimate|budget)\b/.test(command)) {
+      const summary = this.recommendationEngine.getBudgetSummary();
+      const parts = [`Estimated total is ${this.ui.formatPrice(summary.estimatedTotalUsd)}`];
+      if (summary.status === 'over_budget') {
+        parts.push(`over budget by ${this.ui.formatPrice(summary.overspendUsd)}`);
+      } else if (summary.status === 'near_limit' || summary.status === 'under_budget') {
+        parts.push(`${this.ui.formatPrice(summary.headroomUsd)} remaining`);
+      }
+      if (summary.hasUnpricedItems) {
+        parts.push(`excluding ${summary.unpricedItemCount} unpriced item${summary.unpricedItemCount === 1 ? '' : 's'}`);
+      }
+      say(`${parts.join(', ')}.`, summary.status === 'over_budget' ? 'warning' : 'success');
+      return true;
+    }
+
+    if (/(?:how can i save|budget swaps?|cheaper alternatives?|save money|reduce my bill|cut costs?)\b/.test(command)) {
+      const swaps = this.recommendationEngine.getBudgetSwaps({ limit: 3 });
+      if (swaps.length === 0) {
+        say('No comparable cheaper swaps found for your current list.', 'info');
+      } else {
+        const swapSummary = swaps
+          .map(s => `${s.currentItem.name} to ${s.replacementProduct.name} (save ${this.ui.formatPrice(s.savingsUsd)})`)
+          .join('; ');
+        say(`Cheaper swaps: ${swapSummary}.`, 'info');
+      }
       return true;
     }
 
@@ -760,10 +782,35 @@ class App {
     return record;
   }
 
+  applyBudgetSwap(swap) {
+    if (!swap?.currentItem?.id || !swap?.replacementProduct) return false;
+    const current = this.shoppingList.getAll().find(i => i.id === swap.currentItem.id);
+    if (!current) return false;
+
+    const previousItem = { ...current };
+    const updated = {
+      ...current,
+      name: swap.replacementProduct.name,
+      category: swap.replacementProduct.category || current.category,
+      productId: swap.replacementProduct.id
+    };
+    this.shoppingList.update(updated);
+    this.ui.render();
+    const message = `Swapped ${previousItem.name} for ${updated.name} (saves ${this.ui.formatPrice(swap.savingsUsd)})`;
+    this.ui.showToast(message, 'success', () => {
+      this.shoppingList.update(previousItem);
+      this.ui.render();
+      this.ui.showToast(`Restored ${previousItem.name}`, 'info');
+    });
+    this.speak(`Swapped ${previousItem.name} for ${updated.name}`);
+    return true;
+  }
+
   updateSuggestions() {
     const suggestions = this.recommendationEngine.getSuggestions();
     this.ui.renderSuggestions(suggestions);
     this.ui.renderReplenishmentReminders?.();
+    this.ui.renderBudgetInsights?.();
   }
 
   async copyList(format) {

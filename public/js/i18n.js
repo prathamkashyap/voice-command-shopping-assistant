@@ -6,6 +6,33 @@ export const CURRENCIES = {
   JPY: { code: 'JPY', symbol: '¥', rate: 152, decimals: 0, label: 'JPY (¥)' },
 };
 
+export function getCurrencyConfig(currencyCode = 'USD', rates = CURRENCIES) {
+  if (!currencyCode || typeof currencyCode !== 'string' || !rates || typeof rates !== 'object') {
+    return null;
+  }
+  const cfg = rates[currencyCode];
+  if (!cfg || !Number.isFinite(Number(cfg.rate)) || Number(cfg.rate) <= 0) {
+    return null;
+  }
+  return cfg;
+}
+
+export function convertToUsd(amount, currencyCode = 'USD', rates = CURRENCIES) {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const cfg = getCurrencyConfig(currencyCode, rates);
+  if (!cfg) return null;
+  return Number((num / Number(cfg.rate)).toFixed(6));
+}
+
+export function convertFromUsd(usdAmount, currencyCode = 'USD', rates = CURRENCIES) {
+  const num = Number(usdAmount);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const cfg = getCurrencyConfig(currencyCode, rates);
+  if (!cfg) return null;
+  return Number((num * Number(cfg.rate)).toFixed(cfg.decimals ?? 2));
+}
+
 export function formatMoney(usdAmount, currencyCode = 'USD') {
   const cfg = CURRENCIES[currencyCode] || CURRENCIES.USD;
   const amount = (Number(usdAmount) || 0) * cfg.rate;

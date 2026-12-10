@@ -1,6 +1,10 @@
+import { CURRENCIES, convertToUsd, convertFromUsd } from './i18n.js';
+
 const HISTORY_KEY = 'voice_shopping_history';
 const BASKET_KEY = 'voice_shopping_basket_id';
 const REMINDER_STATE_KEY = 'voice_shopping_replenishment_reminders';
+const BUDGET_CAP_KEY = 'voice_shopping_budget_cap';
+const DEFAULT_NEAR_LIMIT_RATIO = 0.15;
 const DEFAULT_MAX_HISTORY = 50;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_WINDOW_DAYS = 30;
@@ -94,6 +98,7 @@ export class RecommendationEngine {
     this.currentBasketId = this.loadBasketId();
     this.history = this.loadHistory();
     this.reminderState = this.loadReminderState();
+    this.budgetCap = this.loadBudgetCap();
   }
 
   loadBasketId() {
@@ -194,6 +199,107 @@ export class RecommendationEngine {
     }
   }
 
+  _getBudgetCapStorageKey() {
+    return this.accountOwner !== null
+      ? `${BUDGET_CAP_KEY}:${this.accountOwner}`
+      : BUDGET_CAP_KEY;
+  }
+
+  loadBudgetCap() {
+    try {
+      const raw = localStorage.getItem(this._getBudgetCapStorageKey());
+      if (!raw) return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        parsed = Number(trimmed);
+      }
+
+      if (typeof parsed === 'number') {
+        if (this.accountOwner !== null) return null;
+        if (!Number.isFinite(parsed) || parsed <= 0) return null;
+        return {
+          capUsd: roundTo(parsed, 6),
+          enteredAmount: parsed,
+          enteredCurrency: 'USD',
+          updatedAt: Date.now()
+        };
+      }
+
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      const capUsd = Number(parsed.capUsd);
+      if (!Number.isFinite(capUsd) || capUsd <= 0) return null;
+      const enteredAmount = Number(parsed.enteredAmount);
+      const enteredCurrency = typeof parsed.enteredCurrency === 'string' && parsed.enteredCurrency.trim()
+        ? parsed.enteredCurrency.trim()
+        : 'USD';
+      const updatedAt = Number(parsed.updatedAt);
+      return {
+        capUsd: roundTo(capUsd, 6),
+        enteredAmount: Number.isFinite(enteredAmount) && enteredAmount > 0 ? enteredAmount : roundTo(capUsd, 2),
+        enteredCurrency,
+        updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now()
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  saveBudgetCap() {
+    try {
+      const key = this._getBudgetCapStorageKey();
+      if (!this.budgetCap) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify(this.budgetCap));
+      }
+    } catch (e) {
+      console.error('Failed to save budget cap:', e);
+    }
+  }
+
+  setBudgetCap(amount, currencyCode = 'USD', { rates = CURRENCIES, now = Date.now() } = {}) {
+    const numericAmount = typeof amount === 'string' ? Number(amount.trim()) : Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      throw new Error('Budget cap must be a finite positive number.');
+    }
+    const capUsd = convertToUsd(numericAmount, currencyCode, rates);
+    if (capUsd === null || !Number.isFinite(capUsd) || capUsd <= 0) {
+      throw new Error(`Exchange rate unavailable for currency: ${currencyCode}`);
+    }
+    this.budgetCap = {
+      capUsd,
+      enteredAmount: numericAmount,
+      enteredCurrency: currencyCode,
+      updatedAt: Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now()
+    };
+    this.saveBudgetCap();
+    return { ...this.budgetCap };
+  }
+
+  clearBudgetCap() {
+    this.budgetCap = null;
+    this.saveBudgetCap();
+    return true;
+  }
+
+  getBudgetCap() {
+    return this.budgetCap ? { ...this.budgetCap } : null;
+  }
+
+  getBudgetCapUsd() {
+    return this.budgetCap?.capUsd ?? null;
+  }
+
+  getBudgetCapInCurrency(currencyCode = 'USD', { rates = CURRENCIES } = {}) {
+    if (!this.budgetCap) return null;
+    return convertFromUsd(this.budgetCap.capUsd, currencyCode, rates);
+  }
+
   enterAccount(owner, accountHistory = []) {
     this.accountOwner = owner;
     const normalized = Array.isArray(accountHistory)
@@ -202,6 +308,7 @@ export class RecommendationEngine {
     this.history = normalized;
     this.currentBasketId = makeId();
     this.reminderState = this.loadReminderState();
+    this.budgetCap = this.loadBudgetCap();
   }
 
   leaveAccount() {
@@ -210,6 +317,7 @@ export class RecommendationEngine {
     this.currentBasketId = this.loadBasketId();
     this.history = this.loadHistory();
     this.reminderState = this.loadReminderState();
+    this.budgetCap = this.loadBudgetCap();
     return true;
   }
 
@@ -1131,11 +1239,204 @@ export class RecommendationEngine {
       .slice(0, Math.max(0, limit));
   }
 
-  getSuggestions({ now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS } = {}) {
+  getBudgetSummary({ budgetCapUsd = undefined, nearLimitRatio = DEFAULT_NEAR_LIMIT_RATIO } = {}) {
+    const explicitCap = budgetCapUsd !== undefined
+      ? (Number.isFinite(Number(budgetCapUsd)) && Number(budgetCapUsd) > 0 ? Number(budgetCapUsd) : null)
+      : this.getBudgetCapUsd();
+    const currentItems = this.shoppingList?.getAll?.() || [];
+
+    let estimatedTotalUsd = 0;
+    let completedEstimatedTotalUsd = 0;
+    let remainingListEstimatedTotalUsd = 0;
+    let pricedItemCount = 0;
+    let unpricedItemCount = 0;
+    const unpricedItems = [];
+    const unpricedItemNames = [];
+
+    for (const item of currentItems) {
+      const { estimatedTotal } = this._resolveCatalogDetails(item);
+      if (estimatedTotal !== null && Number.isFinite(estimatedTotal)) {
+        pricedItemCount += 1;
+        estimatedTotalUsd += estimatedTotal;
+        if (item.completed) {
+          completedEstimatedTotalUsd += estimatedTotal;
+        } else {
+          remainingListEstimatedTotalUsd += estimatedTotal;
+        }
+      } else {
+        unpricedItemCount += 1;
+        unpricedItems.push({
+          id: item.id ?? null,
+          name: item.name,
+          quantity: normalizePositiveNumber(item.quantity, 1),
+          unit: item.unit ?? null,
+          completed: Boolean(item.completed)
+        });
+        unpricedItemNames.push(item.name);
+      }
+    }
+
+    estimatedTotalUsd = roundTo(estimatedTotalUsd, 2);
+    completedEstimatedTotalUsd = roundTo(completedEstimatedTotalUsd, 2);
+    remainingListEstimatedTotalUsd = roundTo(remainingListEstimatedTotalUsd, 2);
+
+    let status = 'no_cap';
+    let headroomUsd = null;
+    let overspendUsd = 0;
+    const normalizedCapUsd = explicitCap !== null ? roundTo(explicitCap, 2) : null;
+
+    if (explicitCap !== null) {
+      const diff = roundTo(explicitCap - estimatedTotalUsd, 2);
+      if (diff < 0) {
+        status = 'over_budget';
+        headroomUsd = 0;
+        overspendUsd = roundTo(Math.abs(diff), 2);
+      } else if (diff <= explicitCap * nearLimitRatio) {
+        status = 'near_limit';
+        headroomUsd = diff;
+      } else {
+        status = 'under_budget';
+        headroomUsd = diff;
+      }
+    }
+
+    return {
+      estimatedTotalUsd,
+      completedEstimatedTotalUsd,
+      remainingListEstimatedTotalUsd,
+      budgetCapUsd: normalizedCapUsd,
+      rawBudgetCapUsd: explicitCap,
+      headroomUsd,
+      overspendUsd,
+      status,
+      pricedItemCount,
+      unpricedItemCount,
+      unpricedItems,
+      unpricedItemNames,
+      totalItemCount: pricedItemCount + unpricedItemCount,
+      hasUnpricedItems: unpricedItemCount > 0,
+      isEstimate: true
+    };
+  }
+
+  _areMeasuresCompatible(item, currentProduct, candidateProduct) {
+    const parseMeasure = this.productCatalog?.parseMeasure?.bind(this.productCatalog);
+    if (typeof parseMeasure !== 'function') return true;
+
+    const itemMeasure = parseMeasure(item.unit) || parseMeasure(currentProduct?.size);
+    const candMeasure = parseMeasure(candidateProduct?.size);
+
+    if (itemMeasure && candMeasure) {
+      return itemMeasure.dim === candMeasure.dim;
+    }
+    if (itemMeasure || candMeasure) {
+      return false;
+    }
+    const curSize = String(currentProduct?.size || '').toLowerCase().trim();
+    const candSize = String(candidateProduct?.size || '').toLowerCase().trim();
+    return Boolean(curSize && candSize && curSize === candSize);
+  }
+
+  getBudgetSwaps({ limit = 3, minSavingsUsd = 0.01 } = {}) {
+    if (!this.productCatalog || !this.shoppingList?.getAll) return [];
+    const currentItems = this.shoppingList.getAll();
+    const catalogProducts = typeof this.productCatalog.getAll === 'function'
+      ? this.productCatalog.getAll()
+      : [];
+    if (currentItems.length === 0 || catalogProducts.length === 0) return [];
+
+    const currentProductIds = new Set(
+      currentItems
+        .map(item => item.productId)
+        .filter(id => id !== null && id !== undefined && id !== '')
+        .map(id => String(id))
+    );
+    const currentNames = new Set(currentItems.map(item => normalizeProductName(item.name)));
+
+    const bestSwapByItem = new Map();
+
+    for (const item of currentItems) {
+      if (item.completed) continue;
+      const currentProduct = (item.productId != null && this.productCatalog.getById?.(item.productId))
+        || this.productCatalog.findBestMatch?.(item.name);
+      if (!currentProduct) continue;
+
+      const currentCostUsd = typeof this.productCatalog.estimateItemPrice === 'function'
+        ? this.productCatalog.estimateItemPrice(item, currentProduct)
+        : (typeof currentProduct.price === 'number' ? currentProduct.price * normalizePositiveNumber(item.quantity, 1) : null);
+      if (currentCostUsd === null || !Number.isFinite(currentCostUsd)) continue;
+
+      const currentSubNames = new Set(
+        (currentProduct.substitutes || []).map(name => normalizeProductName(name))
+      );
+      const currentNameNorm = normalizeProductName(currentProduct.name);
+
+      for (const candidate of catalogProducts) {
+        if (!candidate || candidate.id === currentProduct.id) continue;
+        if (currentProductIds.has(String(candidate.id))) continue;
+        const candNameNorm = normalizeProductName(candidate.name);
+        if (!candNameNorm || currentNames.has(candNameNorm)) continue;
+        if (candidate.category !== currentProduct.category) continue;
+
+        const candSubNames = new Set(
+          (candidate.substitutes || []).map(name => normalizeProductName(name))
+        );
+        const isComparable = currentSubNames.has(candNameNorm) || candSubNames.has(currentNameNorm);
+        if (!isComparable) continue;
+        if (!this._areMeasuresCompatible(item, currentProduct, candidate)) continue;
+
+        const candidateItem = {
+          ...item,
+          name: candidate.name,
+          productId: candidate.id
+        };
+        const candidateCostUsd = typeof this.productCatalog.estimateItemPrice === 'function'
+          ? this.productCatalog.estimateItemPrice(candidateItem, candidate)
+          : (typeof candidate.price === 'number' ? candidate.price * normalizePositiveNumber(item.quantity, 1) : null);
+        if (candidateCostUsd === null || !Number.isFinite(candidateCostUsd)) continue;
+
+        const savingsUsd = roundTo(currentCostUsd - candidateCostUsd, 2);
+        if (savingsUsd < minSavingsUsd) continue;
+
+        const itemKey = item.id || `${currentNameNorm}:${item.unit || ''}`;
+        const existing = bestSwapByItem.get(itemKey);
+        if (!existing || savingsUsd > existing.savingsUsd ||
+            (savingsUsd === existing.savingsUsd && candidate.name.localeCompare(existing.replacementProduct.name) < 0)) {
+          bestSwapByItem.set(itemKey, {
+            currentItem: { ...item },
+            currentProduct,
+            replacementProduct: candidate,
+            currentCostUsd: roundTo(currentCostUsd, 2),
+            replacementCostUsd: roundTo(candidateCostUsd, 2),
+            savingsUsd,
+            reason: `Swap ${item.name} for ${candidate.name} to save ~$${savingsUsd.toFixed(2)}`
+          });
+        }
+      }
+    }
+
+    const dedupedByReplacement = new Map();
+    for (const swap of bestSwapByItem.values()) {
+      const repKey = String(swap.replacementProduct.id ?? normalizeProductName(swap.replacementProduct.name));
+      const existing = dedupedByReplacement.get(repKey);
+      if (!existing || swap.savingsUsd > existing.savingsUsd) {
+        dedupedByReplacement.set(repKey, swap);
+      }
+    }
+
+    return [...dedupedByReplacement.values()]
+      .sort((a, b) => (b.savingsUsd - a.savingsUsd) || a.replacementProduct.name.localeCompare(b.replacementProduct.name))
+      .slice(0, Math.max(0, limit));
+  }
+
+  getSuggestions({ now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS, budgetCapUsd = undefined } = {}) {
     const suggestions = [];
     const currentItems = this.shoppingList.getAll();
     const currentNames = new Set(currentItems.map(i => normalizeProductName(i.name)));
     const seen = new Set();
+    const effectiveCapUsd = budgetCapUsd !== undefined
+      ? (Number.isFinite(Number(budgetCapUsd)) && Number(budgetCapUsd) > 0 ? Number(budgetCapUsd) : null)
+      : this.getBudgetCapUsd();
 
     const addSuggestion = (entry) => {
       const key = normalizeProductName(entry.product?.name);
@@ -1144,6 +1445,24 @@ export class RecommendationEngine {
       suggestions.push(entry);
       return true;
     };
+
+    const budgetSummary = effectiveCapUsd !== null
+      ? this.getBudgetSummary({ budgetCapUsd: effectiveCapUsd })
+      : null;
+
+    if (budgetSummary && (budgetSummary.status === 'near_limit' || budgetSummary.status === 'over_budget')) {
+      const swaps = this.getBudgetSwaps({ limit: 2 });
+      for (const swap of swaps) {
+        addSuggestion({
+          type: 'budget_swap',
+          product: swap.replacementProduct,
+          reason: `Cheaper alternative for ${swap.currentItem.name}`,
+          budgetFit: 'fits',
+          budgetNote: `Cheaper alternative available (saves $${swap.savingsUsd.toFixed(2)}).`,
+          metadata: { swap }
+        });
+      }
+    }
 
     const complementaryItems = this.getComplementaryItems({
       anchorItems: currentItems,
@@ -1235,7 +1554,49 @@ export class RecommendationEngine {
       }
     }
 
-    return suggestions.slice(0, 4);
+    if (effectiveCapUsd === null) {
+      return suggestions.slice(0, 4);
+    }
+
+    const remainingBudgetUsd = roundTo(effectiveCapUsd - budgetSummary.estimatedTotalUsd, 2);
+
+    const fitRank = { fits: 0, unpriced: 1, exceeds: 2 };
+    const annotated = suggestions.map((entry, index) => {
+      if (entry.budgetFit && entry.budgetNote) {
+        return { entry, index };
+      }
+      const price = typeof entry.product?.price === 'number' && Number.isFinite(entry.product.price)
+        ? entry.product.price
+        : null;
+      let budgetFit;
+      let budgetNote;
+      if (price === null) {
+        budgetFit = 'unpriced';
+        budgetNote = 'No reliable price estimate available.';
+      } else if (remainingBudgetUsd >= price) {
+        budgetFit = 'fits';
+        budgetNote = 'Fits within remaining budget.';
+      } else {
+        budgetFit = 'exceeds';
+        budgetNote = 'Exceeds remaining budget.';
+      }
+      return {
+        entry: {
+          ...entry,
+          budgetFit,
+          budgetNote
+        },
+        index
+      };
+    });
+
+    annotated.sort((a, b) => {
+      const rankDiff = (fitRank[a.entry.budgetFit] ?? 1) - (fitRank[b.entry.budgetFit] ?? 1);
+      if (rankDiff !== 0) return rankDiff;
+      return a.index - b.index;
+    });
+
+    return annotated.slice(0, 4).map(item => item.entry);
   }
 
   _buildReplenishmentReason({ name, purchaseOccasions, medianIntervalDays, daysSinceLastPurchase, daysUntilDue, dueStatus, confidence, isInconsistent }) {

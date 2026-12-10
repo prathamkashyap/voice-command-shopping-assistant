@@ -26,6 +26,7 @@ describe('RecommendationEngine', () => {
         { id: 2, name: 'Almond Milk', category: 'Dairy', size: '1L', price: 4.99, keywords: ['almond milk'] }
       ],
       getById(id) { return this.products.find(p => p.id === id) || null; },
+      getAll() { return [...this.products]; },
       findBestMatch(name) { return this.products.find(p => p.name.toLowerCase() === String(name).toLowerCase()) || null; },
       getSeasonal() { return []; },
       getSubstitutes() { return []; },
@@ -936,6 +937,236 @@ describe('RecommendationEngine', () => {
       assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'remind me to buy milk later'), true);
       assert.ok(spoken.at(-1).includes('Snoozed Milk for 3 days'));
       assert.equal(engine.getReplenishmentReminders().length, 0);
+    } finally {
+      if (prevDoc === undefined) delete global.document;
+      else global.document = prevDoc;
+    }
+  });
+
+  it('stores budget cap canonically in USD, converts across currencies, rejects invalid/unconvertible inputs, and isolates accounts', async () => {
+    const { convertToUsd, convertFromUsd } = await import('../public/js/i18n.js');
+
+    // Legacy plain-number cap migrates as USD only when signed out
+    storage.voice_shopping_budget_cap = '50';
+    const signedOutEngine = new RecommendationEngine({ getAll: () => [] }, catalog);
+    assert.equal(signedOutEngine.getBudgetCapUsd(), 50);
+    assert.equal(signedOutEngine.getBudgetCap().enteredCurrency, 'USD');
+
+    // Entering an account must NOT inherit signed-out or legacy plain-number caps
+    storage['voice_shopping_budget_cap:acct-1'] = '75';
+    signedOutEngine.enterAccount('acct-1', []);
+    assert.equal(signedOutEngine.getBudgetCapUsd(), null);
+
+    // Setting cap in INR converts to canonical USD and round-trips cleanly
+    const inrRecord = signedOutEngine.setBudgetCap(4225, 'INR');
+    assert.equal(inrRecord.capUsd, 50);
+    assert.equal(inrRecord.enteredAmount, 4225);
+    assert.equal(inrRecord.enteredCurrency, 'INR');
+    assert.equal(signedOutEngine.getBudgetCapInCurrency('USD'), 50);
+    assert.equal(signedOutEngine.getBudgetCapInCurrency('INR'), 4225);
+
+    // JPY zero-decimal conversion
+    signedOutEngine.setBudgetCap(7600, 'JPY');
+    assert.equal(signedOutEngine.getBudgetCapUsd(), 50);
+    assert.equal(signedOutEngine.getBudgetCapInCurrency('JPY'), 7600);
+
+    // Invalid amounts or unavailable/stale rates must throw / return null without silently assuming rate = 1
+    assert.throws(() => signedOutEngine.setBudgetCap(0, 'USD'), /positive/);
+    assert.throws(() => signedOutEngine.setBudgetCap(-10, 'EUR'), /positive/);
+    assert.throws(() => signedOutEngine.setBudgetCap(Number.NaN, 'USD'), /positive/);
+    assert.throws(() => signedOutEngine.setBudgetCap(100, 'XYZ'), /unavailable/);
+    assert.equal(convertToUsd(100, 'XYZ'), null);
+    assert.equal(convertToUsd(100, 'INR', { INR: { code: 'INR', rate: 0 } }), null);
+    assert.equal(convertFromUsd(50, 'XYZ'), null);
+
+    // Account isolation between acct-1, acct-2, and signed-out
+    signedOutEngine.setBudgetCap(40, 'EUR');
+    const acct1CapUsd = signedOutEngine.getBudgetCapUsd();
+    signedOutEngine.enterAccount('acct-2', []);
+    assert.equal(signedOutEngine.getBudgetCapUsd(), null);
+    signedOutEngine.enterAccount('acct-1', []);
+    assert.equal(signedOutEngine.getBudgetCapUsd(), acct1CapUsd);
+    signedOutEngine.leaveAccount();
+    assert.equal(signedOutEngine.getBudgetCapUsd(), 50);
+  });
+
+  it('computes transparent getBudgetSummary distinguishing total, completed, remaining, and unpriced items', () => {
+    const items = [
+      { id: '1', name: 'Milk', category: 'Dairy', quantity: 2, unit: '1L', productId: 1, completed: false }, // $6.98
+      { id: '2', name: 'Almond Milk', category: 'Dairy', quantity: 1, unit: '1L', productId: 2, completed: true }, // $4.99
+      { id: '3', name: 'Local Honey', category: 'Pantry', quantity: 1, unit: 'jar', productId: null, completed: false } // unpriced
+    ];
+    const budgetEngine = new RecommendationEngine({ getAll: () => items }, catalog);
+
+    const noCap = budgetEngine.getBudgetSummary();
+    assert.equal(noCap.status, 'no_cap');
+    assert.equal(noCap.estimatedTotalUsd, 11.97);
+    assert.equal(noCap.completedEstimatedTotalUsd, 4.99);
+    assert.equal(noCap.remainingListEstimatedTotalUsd, 6.98);
+    assert.equal(noCap.pricedItemCount, 2);
+    assert.equal(noCap.unpricedItemCount, 1);
+    assert.deepEqual(noCap.unpricedItemNames, ['Local Honey']);
+    assert.equal(noCap.hasUnpricedItems, true);
+
+    // Under budget ($20 cap -> $8.03 headroom)
+    budgetEngine.setBudgetCap(20, 'USD');
+    const under = budgetEngine.getBudgetSummary();
+    assert.equal(under.status, 'under_budget');
+    assert.equal(under.headroomUsd, 8.03);
+    assert.equal(under.overspendUsd, 0);
+
+    // Near limit ($13 cap -> $1.03 headroom <= 15% of $13)
+    budgetEngine.setBudgetCap(13, 'USD');
+    const near = budgetEngine.getBudgetSummary();
+    assert.equal(near.status, 'near_limit');
+    assert.equal(near.headroomUsd, 1.03);
+
+    // Over budget ($10 cap -> $1.97 overspend)
+    budgetEngine.setBudgetCap(10, 'USD');
+    const over = budgetEngine.getBudgetSummary();
+    assert.equal(over.status, 'over_budget');
+    assert.equal(over.headroomUsd, 0);
+    assert.equal(over.overspendUsd, 1.97);
+  });
+
+  it('recommends unit-compatible, deduplicated budget swaps without auto-mutating the list', async () => {
+    const { ProductCatalog } = await import('../public/js/product-catalog.js');
+    const realCatalog = new ProductCatalog();
+    realCatalog.products = [
+      { id: 1, name: 'Milk', category: 'Dairy', size: '1L', price: 3.49, substitutes: ['Almond Milk'] },
+      { id: 2, name: 'Almond Milk', category: 'Dairy', size: '1L', price: 4.99, substitutes: ['Milk'] },
+      { id: 29, name: 'Rice', category: 'Pantry', size: '5kg', price: 8.99, substitutes: ['Brown Rice'] },
+      { id: 30, name: 'Brown Rice', category: 'Pantry', size: '5kg', price: 9.49, substitutes: ['Rice', 'Quinoa'] },
+      { id: 31, name: 'Quinoa', category: 'Pantry', size: '500g', price: 6.99, substitutes: ['Brown Rice'] },
+      { id: 37, name: 'Sensodyne', category: 'Personal Care', size: '100g', price: 6.49, substitutes: ['Toothpaste', 'Pepsodent'] },
+      { id: 38, name: 'Pepsodent', category: 'Personal Care', size: '100g', price: 3.49, substitutes: ['Toothpaste', 'Sensodyne'] },
+      { id: 80, name: 'Butter', category: 'Dairy', size: '100g', price: 2.99, substitutes: ['Ghee'] },
+      { id: 81, name: 'Ghee', category: 'Dairy', size: '200ml', price: 1.99, substitutes: ['Butter'] }
+    ];
+
+    const list = [
+      { id: 'i1', name: 'Almond Milk', category: 'Dairy', quantity: 1, unit: '1L', productId: 2, completed: false },
+      { id: 'i2', name: 'Brown Rice', category: 'Pantry', quantity: 1, unit: '5kg', productId: 30, completed: false },
+      { id: 'i3', name: 'Sensodyne', category: 'Personal Care', quantity: 1, unit: '100g', productId: 37, completed: false },
+      { id: 'i4', name: 'Butter', category: 'Dairy', quantity: 1, unit: '100g', productId: 80, completed: false },
+      // Milk already on list -> must NOT be suggested as a swap for Almond Milk
+      { id: 'i5', name: 'Milk', category: 'Dairy', quantity: 1, unit: '1L', productId: 1, completed: false }
+    ];
+    const snapshot = structuredClone(list);
+    const swapEngine = new RecommendationEngine({ getAll: () => list }, realCatalog);
+
+    const swaps = swapEngine.getBudgetSwaps({ limit: 5 });
+    // - Sensodyne -> Pepsodent saves $3.00 (compatible mass 100g)
+    // - Brown Rice -> Rice saves $0.50 (Quinoa 500g scales to $69.90 for 5kg, so rejected!)
+    // - Almond Milk -> Milk excluded because Milk is already on the list
+    // - Butter (100g mass) -> Ghee (200ml vol) rejected due to incompatible unit dimension
+    assert.deepEqual(swaps.map(s => s.replacementProduct.name), ['Pepsodent', 'Rice']);
+    assert.equal(swaps[0].savingsUsd, 3);
+    assert.equal(swaps[1].savingsUsd, 0.5);
+    assert.deepEqual(list, snapshot, 'getBudgetSwaps must never mutate the shopping list');
+  });
+
+  it('preserves getSuggestions when no cap is set and prioritizes fits > unpriced > exceeds with swaps when capped', () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    catalog.products[0].substitutes = ['Almond Milk'];
+    catalog.products[1].substitutes = ['Milk'];
+    catalog.products.push(
+      { id: 3, name: 'Saffron', category: 'Pantry', size: '5g', price: 14.99, keywords: ['saffron'] },
+      { id: 4, name: 'Oats', category: 'Pantry', size: '1kg', price: 2.99, keywords: ['oats'] },
+      { id: 5, name: 'Local Spice', category: 'Pantry', size: '100g', price: null, keywords: ['spice'] }
+    );
+    catalog.getSeasonal = () => [
+      catalog.products[2], // Saffron ($14.99 - exceeds)
+      catalog.products[4], // Local Spice (unpriced)
+      catalog.products[3]  // Oats ($2.99 - fits)
+    ];
+
+    const list = [
+      { id: 'l1', name: 'Almond Milk', category: 'Dairy', quantity: 1, unit: '1L', productId: 2, completed: false } // $4.99
+    ];
+    const capEngine = new RecommendationEngine({ getAll: () => list }, catalog);
+    capEngine.history = [
+      { id: 'h1', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 7 * dayMs, basketId: 'b1', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+      { id: 'h2', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 1 * dayMs, basketId: 'b2', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now }
+    ];
+
+    // No cap: preserves backward-compatible structure (no budgetFit / budget_swap)
+    const uncapped = capEngine.getSuggestions({ now });
+    assert.equal(uncapped.some(s => s.budgetFit !== undefined), false);
+    assert.equal(uncapped.some(s => s.type === 'budget_swap'), false);
+
+    // With $5.50 cap (near limit: $0.51 left): Milk ($3.49) & Saffron ($14.99) exceed,
+    // while budget_swap (Milk for Almond Milk) fits and unaffordable items remain visible with exceed note.
+    capEngine.setBudgetCap(5.5, 'USD');
+    const nearCapSuggestions = capEngine.getSuggestions({ now });
+    assert.equal(nearCapSuggestions[0].type, 'budget_swap');
+    assert.equal(nearCapSuggestions[0].product.name, 'Milk');
+    assert.equal(nearCapSuggestions[0].budgetFit, 'fits');
+    assert.ok(nearCapSuggestions.some(s => s.product.name === 'Saffron' && s.budgetFit === 'exceeds'));
+    assert.ok(nearCapSuggestions.some(s => s.product.name === 'Local Spice' && s.budgetFit === 'unpriced'));
+
+    const fitOrder = nearCapSuggestions.map(s => s.budgetFit);
+    const rank = { fits: 0, unpriced: 1, exceeds: 2 };
+    for (let i = 1; i < fitOrder.length; i += 1) {
+      assert.ok(rank[fitOrder[i - 1]] <= rank[fitOrder[i]], 'suggestions must be ordered fits > unpriced > exceeds');
+    }
+  });
+
+  it('App budget voice commands and applyBudgetSwap update safely with undo support', async () => {
+    const prevDoc = global.document;
+    global.document = { addEventListener: () => {} };
+    try {
+      const { App } = await import('../public/js/app.js');
+      const list = [
+        { id: 'a1', name: 'Almond Milk', category: 'Dairy', quantity: 2, unit: '1L', productId: 2, completed: false },
+        { id: 'u1', name: 'Local Honey', category: 'Pantry', quantity: 1, unit: 'jar', productId: null, completed: false }
+      ];
+      catalog.products[1].substitutes = ['Milk'];
+      catalog.products[0].substitutes = ['Almond Milk'];
+      catalog.getAll = () => catalog.products;
+
+      const budgetAppEngine = new RecommendationEngine({ getAll: () => list }, catalog);
+      budgetAppEngine.setBudgetCap(8, 'USD'); // Almond Milk x2 = $9.98 -> over by $1.98
+
+      const spoken = [];
+      let undoFn = null;
+      const mockApp = {
+        shoppingList: {
+          getAll: () => list,
+          update(updated) {
+            const idx = list.findIndex(i => i.id === updated.id);
+            if (idx !== -1) list[idx] = { ...updated };
+          }
+        },
+        recommendationEngine: budgetAppEngine,
+        ui: {
+          formatPrice: usd => `$${Number(usd).toFixed(2)}`,
+          render() {},
+          showToast(_msg, _type, undo) { undoFn = undo || null; }
+        },
+        speak(msg) { spoken.push(msg); },
+        clearCompleted() {},
+        clearList() {}
+      };
+
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, "what's my budget"), true);
+      assert.ok(spoken.at(-1).includes('$9.98'));
+      assert.ok(spoken.at(-1).includes('over budget by $1.98'));
+      assert.ok(spoken.at(-1).includes('excluding 1 unpriced item'));
+
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'how can I save money'), true);
+      assert.ok(spoken.at(-1).includes('Almond Milk to Milk'));
+      assert.equal(list[0].name, 'Almond Milk', 'voice query must not auto-swap items');
+
+      const [swap] = budgetAppEngine.getBudgetSwaps({ limit: 1 });
+      assert.equal(App.prototype.applyBudgetSwap.call(mockApp, swap), true);
+      assert.equal(list[0].name, 'Milk');
+      assert.equal(list[0].quantity, 2, 'swap must preserve quantity');
+      assert.equal(typeof undoFn, 'function');
+
+      undoFn();
+      assert.equal(list[0].name, 'Almond Milk');
     } finally {
       if (prevDoc === undefined) delete global.document;
       else global.document = prevDoc;

@@ -2227,3 +2227,79 @@ body {
 .diag-pipeline-step strong {
   color: var(--text);
 }
+
+.budget-unpriced-note,
+.budget-kpi-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 6px;
+  line-height: 1.35;
+}
+
+.budget-unpriced-note.is-warning,
+.budget-kpi-sub.is-warning {
+  color: var(--warning, #d97706);
+}
+
+.budget-kpi-sub.is-over {
+  color: var(--danger, #dc2626);
+}
+
+.budget-swaps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.budget-swap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.budget-swap-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.budget-swap-title {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.budget-swap-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.budget-swap-savings {
+  color: var(--success, #16a34a);
+  font-weight: 600;
+}
+
+.suggestion-budget-note {
+  font-size: 0.76rem;
+  margin-left: 6px;
+  font-weight: 500;
+}
+
+.suggestion-budget-note--fits {
+  color: var(--success, #16a34a);
+}
+
+.suggestion-budget-note--unpriced {
+  color: var(--text-muted);
+}
+
+.suggestion-budget-note--exceeds {
+  color: var(--warning, #d97706);
+}

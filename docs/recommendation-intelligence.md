@@ -109,3 +109,29 @@ Stage 4 turns verified inter-purchase intervals into deterministic replenishment
 
 - **UI (`#replenishmentSection`):** Displays overdue and due-soon reminders separately from general suggestions with status badges, confidence tags, factual explanations, and explicit `Add to list`, `Snooze`, and `Dismiss` actions (never auto-modifying the shopping list).
 - **Voice meta-commands (`App.handleMetaCommand`):** Supports asking what items are due soon / need replenishing, asking what items are overdue, and snoozing an active reminder (`"remind me to buy <item> later"` / `"snooze <item>"`).
+
+## 9. Budget-Aware Shopping & Cost Intelligence (M2 Stage 5)
+
+Stage 5 adds currency-safe budget tracking, transparent unpriced-item disclosure, user-approved cheaper swaps, and non-destructive budget-aware recommendations without modifying Firestore rules, collections, or sync schemas.
+
+### Canonical USD Cap & Currency Conversion (`public/js/i18n.js`, `RecommendationEngine`)
+
+- **Canonical storage:** Budget caps are stored under `voice_shopping_budget_cap` (signed-out) and `voice_shopping_budget_cap:<accountOwner>` (signed-in) as `{ capUsd, enteredAmount, enteredCurrency, updatedAt }`.
+- **Conversion safety:** `convertToUsd()` and `convertFromUsd()` convert entered caps using `CURRENCIES` exchange rates and reject non-positive, non-finite, or unconvertible currency rates explicitly rather than silently falling back to `rate = 1`. Switching display currency converts the stored `capUsd` into the active currency so a `$50` cap becomes `₹4225.00` instead of `₹50`.
+- **Account isolation:** `enterAccount()` and `leaveAccount()` reload the account-scoped cap, and legacy plain-number strings migrate as USD only when `accountOwner === null`.
+
+### Transparent Budget Summary (`getBudgetSummary`)
+
+- Distinguishes `estimatedTotalUsd` (all priced items), `completedEstimatedTotalUsd`, and `remainingListEstimatedTotalUsd` (uncompleted priced items) so completed items are never double-counted.
+- Tracks `pricedItemCount`, `unpricedItemCount`, `unpricedItems`, and `unpricedItemNames` without counting unpriced items as `$0`.
+- Classifies status as `no_cap`, `under_budget`, `near_limit` (within `nearLimitRatio = 0.15` of cap), or `over_budget`.
+
+### Unit-Normalized Swaps & Budget-Aware Suggestions (`getBudgetSwaps`, `getSuggestions`)
+
+- **`getBudgetSwaps()`:** Compares same-category catalog substitutes using `estimateItemPrice()` and `parseMeasure()` dimension compatibility (`mass` vs `mass`, `vol` vs `vol`), excludes items already on the list, deduplicates replacement products, and never auto-replaces items (`App.applyBudgetSwap()` requires explicit user action and supports Undo).
+- **`getSuggestions()`:** Preserves 100% backward-compatible output when no cap is set. When a cap is active, orders candidates `fits` > `unpriced` > `exceeds` without silently dropping unaffordable items, attaches `budgetFit` / `budgetNote`, and surfaces `budget_swap` options when `near_limit` or `over_budget`.
+
+### UI & Voice Integration
+
+- **Studio & Budget Insights (`#budgetUnpricedNote`, `#budgetSwapsSection`, `#pageBudget`):** Displays remaining/completed totals, unpriced-item caveats, accurate unit-scaled category spend, and explicit `Swap` buttons with Undo toasts.
+- **Voice meta-commands (`App.handleMetaCommand`):** Supports `"what's my total / budget"` (formatted in the active currency with unpriced caveats) and `"how can I save / budget swaps / cheaper alternatives"` (advisory only, never auto-mutating the list).

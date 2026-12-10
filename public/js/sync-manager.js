@@ -746,7 +746,9 @@ export class SyncManager {
   renderList() {
     const app = globalThis.window?.app;
     if (app?.ui) {
+      app.ui.syncBudgetCapInput?.();
       app.ui.renderShoppingList();
+      app.ui.renderBudgetInsights?.();
       app.updateSuggestions();
     }
   }
