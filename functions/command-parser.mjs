@@ -77,6 +77,29 @@ const PHONETIC_CORRECTIONS = [
 ];
 
 const HINGLISH_VOCAB = {
+  // Numbers & quantities
+  ek: '1',
+  do: '2',
+  teen: '3',
+  char: '4',
+  paanch: '5',
+  panch: '5',
+  chhah: '6',
+  cheh: '6',
+  saat: '7',
+  aath: '8',
+  nau: '9',
+  das: '10',
+  darjan: 'dozen',
+  // Units
+  kilo: 'kg',
+  kilos: 'kgs',
+  botal: 'bottle',
+  botalein: 'bottles',
+  dibba: 'box',
+  dabba: 'box',
+  dabbe: 'boxes',
+  // Grocery staples
   doodh: 'milk',
   atta: 'wheat flour',
   chawal: 'rice',
@@ -95,11 +118,125 @@ const HINGLISH_VOCAB = {
   seb: 'apples',
   kela: 'bananas',
   kele: 'bananas',
+  aam: 'mangoes',
+  santra: 'oranges',
+  santre: 'oranges',
+  tarbooj: 'watermelon',
+  naspati: 'pears',
+  nashpati: 'pears',
+  paani: 'water',
+  pani: 'water',
+  machli: 'fish',
+  machhli: 'fish',
+  murga: 'chicken breast',
+  badam: 'almond',
+  nariyal: 'coconut',
+  manjan: 'toothpaste',
+  dantmanjan: 'toothpaste',
   chai: 'tea',
   koffee: 'coffee',
   haldi: 'turmeric',
   mirch: 'chili',
   jeera: 'cumin',
+  sasta: 'cheaper',
+};
+
+const DEVANAGARI_DIGITS = {
+  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
+};
+
+const DEVANAGARI_VOCAB = {
+  // Numbers
+  'एक': '1',
+  'दो': '2',
+  'तीन': '3',
+  'चार': '4',
+  'पांच': '5',
+  'पाँच': '5',
+  'छह': '6',
+  'सात': '7',
+  'आठ': '8',
+  'नौ': '9',
+  'दस': '10',
+  'दर्जन': 'dozen',
+  // Units
+  'किलो': 'kg',
+  'ग्राम': 'g',
+  'लीटर': 'liter',
+  'बोतल': 'bottle',
+  'बोतलें': 'bottles',
+  'पैकेट': 'packet',
+  'डिब्बा': 'box',
+  // Conjunction & filters
+  'और': 'and',
+  'तथा': 'and',
+  'सस्ता': 'cheaper',
+  'कम': 'less',
+  'नीचे': 'under',
+  'रुपये': 'rupees',
+  'रुपए': 'rupees',
+  'ऑर्गेनिक': 'organic',
+  // Actions
+  'जोड़ें': 'jodo',
+  'जोड़ो': 'jodo',
+  'डालो': 'daalo',
+  'डालें': 'daalo',
+  'खरीदो': 'kharido',
+  'खरीदें': 'kharido',
+  'चाहिए': 'chahiye',
+  'हटाएं': 'hatao',
+  'हटाओ': 'hatao',
+  'निकालो': 'nikalo',
+  'निकालें': 'nikalo',
+  'मिटाओ': 'mitao',
+  'ढूंढो': 'dhundo',
+  'ढूंढें': 'dhundo',
+  'दिखाओ': 'dikhao',
+  'दिखाएं': 'dikhao',
+  'खोजो': 'khojo',
+  'खोजें': 'khojo',
+  'बदलो': 'badlo',
+  'बदलें': 'badlo',
+  // Grocery items
+  'दूध': 'milk',
+  'बादाम': 'almond',
+  'सोया': 'soy',
+  'अंडे': 'eggs',
+  'अंडा': 'eggs',
+  'पनीर': 'paneer',
+  'मक्खन': 'butter',
+  'घी': 'ghee',
+  'दही': 'yogurt',
+  'चीज़': 'cheese',
+  'सेब': 'apples',
+  'केला': 'bananas',
+  'केले': 'bananas',
+  'आम': 'mangoes',
+  'टमाटर': 'tomatoes',
+  'संतरा': 'oranges',
+  'संतरे': 'oranges',
+  'तरबूज': 'watermelon',
+  'नाशपाती': 'pears',
+  'आलू': 'potatoes',
+  'प्याज': 'onions',
+  'रोटी': 'bread',
+  'ब्रेड': 'bread',
+  'पाव': 'bread',
+  'पानी': 'water',
+  'नारियल': 'coconut',
+  'चाय': 'tea',
+  'कॉफी': 'coffee',
+  'चावल': 'rice',
+  'आटा': 'wheat flour',
+  'चीनी': 'sugar',
+  'नमक': 'salt',
+  'तेल': 'cooking oil',
+  'मछली': 'fish',
+  'चिकन': 'chicken breast',
+  'मुर्गा': 'chicken breast',
+  'टूथपेस्ट': 'toothpaste',
+  'दंतमंजन': 'toothpaste',
 };
 
 // Only a wholly unrecognized request may be forwarded to the optional endpoint.
@@ -117,19 +254,42 @@ export class CommandParser {
   }
 
   normalizeVoiceInput(text) {
-    let out = text.trim();
+    let out = String(text || '')
+      .replace(/[०-९]/g, (digit) => DEVANAGARI_DIGITS[digit] || digit)
+      .replace(/।/g, '')
+      .trim();
+
+    out = out.replace(/[\u0900-\u097F]+/g, (token) => DEVANAGARI_VOCAB[token] || token);
+
     for (const [pattern, replacement] of PHONETIC_CORRECTIONS) {
       out = out.replace(pattern, replacement);
     }
+
     out = out
-      .replace(/^(.+?)\s+(?:jodo|daalo|kharido|chahiye|lena hai)$/i, 'add $1')
-      .replace(/^(.+?)\s+(?:hatao|nikalo|mitao)$/i, 'remove $1')
-      .replace(/^(.+?)\s+(?:dhundo|dikhao|khojo)$/i, 'find $1');
+      .replace(/\bbadam\s+(?:ka\s+)?milk\b/gi, 'almond milk')
+      .replace(/\bnariyal\s+paani\b/gi, 'coconut water')
+      .replace(/\bsoya\s+milk\b/gi, 'soy milk')
+      .replace(/\b(?:brown|kala)\s+chawal\b/gi, 'brown rice')
+      .replace(/\b(\d+(?:\.\d+)?)\s*(?:rupees|rs\.?|inr|₹)?\s*(?:se\s+kam|ke\s+neeche|ke\s+andar|tak)\b/gi, 'under $1')
+      .replace(/(?:₹|rs\.?|inr)\s*(\d+(?:\.\d+)?)\s*(?:se\s+kam|ke\s+neeche|ke\s+andar|tak)\b/gi, 'under $1');
+
+    out = out
+      .replace(/^(.+?)\s+(?:ko\s+)?(\d+(?:\.\d+)?(?:\s+[a-z]+)?)\s+(?:kar\s+do|set\s+karo|badal\s+do|badlo)$/i, 'set $1 to $2')
+      .replace(/^(.+?)\s+(?:add\s+karo|add\s+kar\s+do|daal\s+do|rakh\s+do|le\s+aao|jodo|daalo|kharido|chahiye|lena\s+hai)$/i, 'add $1')
+      .replace(/^(.+?)\s+(?:remove\s+karo|hata\s+do|nikal\s+do|hatao|nikalo|mitao)$/i, 'remove $1')
+      .replace(/^(.+?)\s+(?:search\s+karo|find\s+karo|dikha\s+do|dhundo|dhundho|dikhao|khojo)$/i, 'find $1')
+      .replace(/^(?:jodo|daalo|kharido)\s+(.+)$/i, 'add $1')
+      .replace(/^(?:hatao|nikalo|mitao)\s+(.+)$/i, 'remove $1')
+      .replace(/^(?:dhundo|dhundho|dikhao|khojo)\s+(.+)$/i, 'find $1')
+      .replace(/^(?:badlo)\s+(.+)$/i, 'modify $1');
+
+    out = out.replace(/(?<=\S)\s+aur\s+(?=\S)/gi, ' and ');
+
     out = out.replace(/\b([a-z]+)\b/gi, (word) => {
       const mapped = HINGLISH_VOCAB[word.toLowerCase()];
       return mapped || word;
     });
-    return out;
+    return out.replace(/\s+/g, ' ').trim();
   }
 
   parseIntent(text) {

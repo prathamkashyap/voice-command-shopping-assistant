@@ -187,8 +187,8 @@ export class UI {
     if (items.length === 0) {
       this.shoppingListEl.innerHTML = `
         <div class="empty-state">
-          <p class="empty-title">No matching items found</p>
-          <p class="empty-subtitle">Try clearing your search or filter</p>
+          <p class="empty-title">${this.escapeHtml(translate('noMatchingItemsTitle', this.currentLanguage))}</p>
+          <p class="empty-subtitle">${this.escapeHtml(translate('noMatchingItemsSubtitle', this.currentLanguage))}</p>
         </div>
       `;
       this.updateCartSummary();
@@ -245,12 +245,14 @@ export class UI {
     if (this.budgetRemainingEl) {
       this.budgetRemainingEl.classList.remove('is-warning', 'is-over');
       const capUsd = summary?.rawBudgetCapUsd ?? null;
+      const overByLabel = translate('overByLabel', this.currentLanguage);
+      const remainingLabel = translate('remainingLabel', this.currentLanguage);
       if (capUsd !== null && Number.isFinite(capUsd) && capUsd > 0) {
         if (summary.status === 'over_budget') {
-          this.budgetRemainingEl.textContent = `Over by ${this.formatPrice(summary.overspendUsd)}`;
+          this.budgetRemainingEl.textContent = `${overByLabel} ${this.formatPrice(summary.overspendUsd)}`;
           this.budgetRemainingEl.classList.add('is-over');
         } else {
-          this.budgetRemainingEl.textContent = `${this.formatPrice(summary.headroomUsd)} remaining`;
+          this.budgetRemainingEl.textContent = `${this.formatPrice(summary.headroomUsd)} ${remainingLabel}`;
           if (summary.status === 'near_limit') {
             this.budgetRemainingEl.classList.add('is-warning');
           }
@@ -261,10 +263,10 @@ export class UI {
           const convertedTotal = estimatedTotal * cfg.rate;
           const diff = rawCap - convertedTotal;
           if (diff < 0) {
-            this.budgetRemainingEl.textContent = `Over by ${cfg.symbol}${Math.abs(diff).toFixed(cfg.decimals)}`;
+            this.budgetRemainingEl.textContent = `${overByLabel} ${cfg.symbol}${Math.abs(diff).toFixed(cfg.decimals)}`;
             this.budgetRemainingEl.classList.add('is-over');
           } else {
-            this.budgetRemainingEl.textContent = `${cfg.symbol}${diff.toFixed(cfg.decimals)} remaining`;
+            this.budgetRemainingEl.textContent = `${cfg.symbol}${diff.toFixed(cfg.decimals)} ${remainingLabel}`;
             if (diff <= rawCap * 0.15) {
               this.budgetRemainingEl.classList.add('is-warning');
             }
@@ -289,7 +291,8 @@ export class UI {
     }
 
     if (this.completedLabelEl) {
-      this.completedLabelEl.textContent = `${completedCount} of ${totalItems} items completed`;
+      const completedText = translate('itemsCompletedLabel', this.currentLanguage);
+      this.completedLabelEl.textContent = `${completedCount} / ${totalItems} ${completedText}`;
     }
 
     if (this.completedProgressEl) {
@@ -406,22 +409,25 @@ export class UI {
       div.dataset.productKey = reminder.productKey;
 
       const isOverdue = reminder.dueStatus === 'overdue';
-      const statusLabel = isOverdue ? 'Overdue' : 'Due soon';
-      const confidenceLabel = reminder.confidence === 'high' ? 'High confidence' : 'Medium confidence';
+      const statusLabel = translate(isOverdue ? 'overdueBadge' : 'dueSoonBadge', this.currentLanguage);
+      const confidenceLabel = translate(reminder.confidence === 'high' ? 'highConfidenceBadge' : 'mediumConfidenceBadge', this.currentLanguage);
+      const addLabel = translate('addToListBtn', this.currentLanguage);
+      const snoozeLabel = translate('snoozeBtn', this.currentLanguage);
+      const dismissLabel = translate('dismissBtn', this.currentLanguage);
 
       div.innerHTML = `
         <div class="replenishment-info">
           <div class="replenishment-name">${this.escapeHtml(reminder.name)}</div>
           <div class="replenishment-meta">
-            <span class="replenishment-badge replenishment-badge--${this.escapeHtml(reminder.dueStatus)}">${statusLabel}</span>
-            <span class="replenishment-confidence">${confidenceLabel}</span>
+            <span class="replenishment-badge replenishment-badge--${this.escapeHtml(reminder.dueStatus)}">${this.escapeHtml(statusLabel)}</span>
+            <span class="replenishment-confidence">${this.escapeHtml(confidenceLabel)}</span>
             <span class="replenishment-reason">${this.escapeHtml(reminder.reason)}</span>
           </div>
         </div>
         <div class="replenishment-actions">
-          <button type="button" class="btn btn-primary btn-sm replenishment-add-btn">${icon('plus', 'ui-icon--sm')}<span>Add to list</span></button>
-          <button type="button" class="btn btn-secondary btn-sm replenishment-snooze-btn">Snooze</button>
-          <button type="button" class="btn btn-ghost btn-sm replenishment-dismiss-btn">Dismiss</button>
+          <button type="button" class="btn btn-primary btn-sm replenishment-add-btn" aria-label="${this.escapeHtml(addLabel)}: ${this.escapeHtml(reminder.name)}">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(addLabel)}</span></button>
+          <button type="button" class="btn btn-secondary btn-sm replenishment-snooze-btn" aria-label="${this.escapeHtml(snoozeLabel)}: ${this.escapeHtml(reminder.name)}">${this.escapeHtml(snoozeLabel)}</button>
+          <button type="button" class="btn btn-ghost btn-sm replenishment-dismiss-btn" aria-label="${this.escapeHtml(dismissLabel)}: ${this.escapeHtml(reminder.name)}">${this.escapeHtml(dismissLabel)}</button>
         </div>
       `;
 
@@ -477,7 +483,7 @@ export class UI {
         </div>
         <div class="suggestion-side">
           <span class="suggestion-price">${this.escapeHtml(this.formatPrice(suggestion.product.price))}</span>
-          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>${isSwap ? 'Swap' : 'Add'}</span></button>
+          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(translate(isSwap ? 'swapBtn' : 'addBtn', this.currentLanguage))}</span></button>
         </div>
       `;
 
@@ -535,7 +541,7 @@ export class UI {
         </div>
         <div class="suggestion-side">
           <span class="product-price"></span>
-          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>Add</span></button>
+          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(translate('addBtn', this.currentLanguage))}</span></button>
         </div>
       `;
 
@@ -641,9 +647,9 @@ export class UI {
 
       const badges = [];
       if (isCheapestUnit) {
-        badges.push('<span class="comparison-badge comparison-badge--value">Lowest unit price</span>');
+        badges.push(`<span class="comparison-badge comparison-badge--value">${this.escapeHtml(translate('lowestUnitPrice', this.currentLanguage))}</span>`);
       } else if (isCheapestPack && !comparison.unitComparison?.comparable) {
-        badges.push('<span class="comparison-badge comparison-badge--value">Lowest pack price</span>');
+        badges.push(`<span class="comparison-badge comparison-badge--value">${this.escapeHtml(translate('lowestPackPrice', this.currentLanguage))}</span>`);
       }
       if (item.isOrganic) {
         badges.push('<span class="comparison-badge comparison-badge--organic">Organic</span>');
@@ -654,7 +660,7 @@ export class UI {
 
       const priceHtml = item.priceUsd !== null
         ? `<span class="comparison-pack-price">${this.escapeHtml(this.formatPrice(item.priceUsd))}</span>`
-        : '<span class="comparison-pack-price">Price unavailable</span>';
+        : `<span class="comparison-pack-price">${this.escapeHtml(translate('priceUnavailable', this.currentLanguage))}</span>`;
       const unitHtml = item.unitPriceUsd !== null && item.unitLabel
         ? `<span class="comparison-unit-price">${this.escapeHtml(this.formatPrice(item.unitPriceUsd))} / ${this.escapeHtml(item.unitLabel)}</span>`
         : '';
@@ -672,6 +678,8 @@ export class UI {
         attrRows.push(`<div><span>Budget fit</span><strong class="comparison-budget--${this.escapeHtml(item.budgetFit.status)}">${this.escapeHtml(item.budgetFit.note)}</strong></div>`);
       }
 
+      const onListLabel = translate('onListBtn', this.currentLanguage);
+      const addToListLabel = translate('addToListBtn', this.currentLanguage);
       card.innerHTML = `
         <div class="comparison-card-head">
           <div class="comparison-card-title">${this.escapeHtml(item.name)}</div>
@@ -684,7 +692,7 @@ export class UI {
         <div class="comparison-attrs">${attrRows.join('')}</div>
         <div class="comparison-card-actions">
           <button type="button" class="btn ${isOnList ? 'btn-ghost' : 'btn-primary'} btn-sm comparison-add-btn" ${isOnList ? 'disabled' : ''}>
-            ${isOnList ? 'On list' : `${icon('plus', 'ui-icon--sm')}<span>Add to list</span>`}
+            ${isOnList ? this.escapeHtml(onListLabel) : `${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(addToListLabel)}</span>`}
           </button>
         </div>
       `;
@@ -729,12 +737,12 @@ export class UI {
 
   setStatus(status, label) {
     const labels = {
-      idle: 'Tap to speak',
-      listening: 'Listening…',
-      processing: 'Processing intent…',
-      speaking: label || 'Speaking…',
-      success: label || 'Understood',
-      error: label || "Didn't catch that"
+      idle: translate('tapToSpeak', this.currentLanguage),
+      listening: translate('listening', this.currentLanguage),
+      processing: translate('processing', this.currentLanguage),
+      speaking: label || translate('speaking', this.currentLanguage),
+      success: label || translate('understood', this.currentLanguage),
+      error: label || translate('didntCatch', this.currentLanguage)
     };
 
     if (this.micButton) this.micButton.dataset.status = status;
@@ -1108,7 +1116,14 @@ export class UI {
       const key = el.dataset.i18nPlaceholder;
       if (key) el.setAttribute('placeholder', translate(key, this.currentLanguage));
     });
+    if (!this.app?.voiceRecognition?.isListening) {
+      this.setStatus('idle');
+    }
     if (this.app?.shoppingList) {
+      this.renderReplenishmentReminders();
+      this.renderSuggestions();
+      if (this.activeComparison) this.renderComparison(this.activeComparison);
+      this.renderBudgetInsights();
       this.updateCartSummary();
     }
   }
@@ -1302,13 +1317,13 @@ export class UI {
       if (!summary || summary.status === 'no_cap') {
         capStatusEl.textContent = '';
       } else if (summary.status === 'over_budget') {
-        capStatusEl.textContent = `Over budget by ${this.formatPrice(summary.overspendUsd)}`;
+        capStatusEl.textContent = `${translate('overBudgetByLabel', this.currentLanguage)} ${this.formatPrice(summary.overspendUsd)}`;
         capStatusEl.classList.add('is-over');
       } else if (summary.status === 'near_limit') {
-        capStatusEl.textContent = `Near limit (${this.formatPrice(summary.headroomUsd)} left)`;
+        capStatusEl.textContent = `${translate('nearLimitLabel', this.currentLanguage)} (${this.formatPrice(summary.headroomUsd)})`;
         capStatusEl.classList.add('is-warning');
       } else {
-        capStatusEl.textContent = `${this.formatPrice(summary.headroomUsd)} remaining`;
+        capStatusEl.textContent = `${this.formatPrice(summary.headroomUsd)} ${translate('remainingLabel', this.currentLanguage)}`;
       }
     }
 
@@ -1342,7 +1357,7 @@ export class UI {
                 <span class="budget-swap-savings"> • Save ${this.escapeHtml(this.formatPrice(swap.savingsUsd))}</span>
               </div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm budget-swap-btn">Swap</button>
+            <button type="button" class="btn btn-primary btn-sm budget-swap-btn">${this.escapeHtml(translate('swapBtn', this.currentLanguage))}</button>
           `;
           row.querySelector('.budget-swap-btn')?.addEventListener('click', () => {
             this.app.applyBudgetSwap?.(swap);

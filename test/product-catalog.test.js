@@ -45,6 +45,21 @@ describe('shipped product catalog', () => {
     assert.throws(() => validateCatalog([{ ...products[0], price: -1 }]), /products\[0\]\.price/);
     assert.throws(() => validateCatalog([{ ...products[0], substitutes: ['Unknown'] }]), /products\[0\]\.substitutes: invalid reference "Unknown"/);
   });
+
+  it('matches Hinglish aliases cleanly without false positives on ambiguous queries', () => {
+    const catalog = new ProductCatalog();
+    catalog.products = products;
+
+    assert.equal(catalog.findBestMatch('doodh')?.name, 'Milk');
+    assert.equal(catalog.findBestMatch('aam')?.name, 'Mangoes');
+    assert.equal(catalog.findBestMatch('nariyal paani')?.name, 'Coconut Water');
+    assert.equal(catalog.findBestMatch('machli')?.name, 'Fish');
+    assert.equal(catalog.findBestMatch('manjan')?.name, 'Toothpaste');
+
+    assert.equal(catalog.findBestMatch('seb')?.name, 'Apples');
+    assert.equal(catalog.findBestMatch('headphones'), null);
+    assert.equal(catalog.findBestMatch('zzz'), null);
+  });
 });
 
 describe('ProductCatalog', () => {

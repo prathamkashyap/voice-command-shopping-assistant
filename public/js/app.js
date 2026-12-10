@@ -449,13 +449,17 @@ class App {
   }
 
   handleMetaCommand(text) {
-    const command = text.toLowerCase().trim();
+    const command = String(text || '')
+      .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
+      .replace(/।/g, '')
+      .toLowerCase()
+      .trim();
     const say = (message, type = 'info') => {
       this.ui.showToast(message, type);
       this.speak(message);
     };
 
-    if (/^(?:undo|restore|bring back)\b/.test(command)) {
+    if (/^(?:undo|restore|bring back|wapas karo|pichla hatao)\b|^अंडू(?:$|\s)/.test(command)) {
       if (this.shoppingList.undo()) {
         this.ui.renderShoppingList();
         this.updateSuggestions();
@@ -466,17 +470,20 @@ class App {
       return true;
     }
 
-    if (/^(?:clear|remove)\s+(?:all\s+)?(?:completed|done|checked)\b/.test(command)) {
+    if (/^(?:clear|remove)\s+(?:all\s+)?(?:completed|done|checked)\b/.test(command) ||
+        /^(?:ho\s+gaye|complete\s+items?)\s+hatao\b/.test(command)) {
       this.clearCompleted();
       return true;
     }
 
-    if (/^(?:clear|empty)\s+(?:all|everything|the\s+list|list)\b/.test(command)) {
+    if (/^(?:clear|empty)\s+(?:all|everything|the\s+list|list)\b/.test(command) ||
+        /^(?:poori\s+list|sab\s+kuch)\s+(?:saaf\s+karo|hatao)\b/.test(command)) {
       this.clearList();
       return true;
     }
 
-    if (/^(?:what'?s|what is|show|calculate)?\s*(?:(?:the|my)\s+)?(?:total|cost|estimate|budget)\b/.test(command)) {
+    if (/^(?:what'?s|what is|show|calculate)?\s*(?:(?:the|my)\s+)?(?:total|cost|estimate|budget)\b/.test(command) ||
+        /^(?:total\s+kitna\s+hai|kitna\s+hua|budget\s+batao|kharcha\s+kitna\s+hai)\b|^(?:कुल\s+कितना\s+है|बजट\s+बताओ)(?:$|\s)/.test(command)) {
       const summary = this.recommendationEngine.getBudgetSummary();
       const parts = [`Estimated total is ${this.ui.formatPrice(summary.estimatedTotalUsd)}`];
       if (summary.status === 'over_budget') {
@@ -491,7 +498,7 @@ class App {
       return true;
     }
 
-    if (/(?:how can i save|budget swaps?|cheaper alternatives?|save money|reduce my bill|cut costs?)\b/.test(command)) {
+    if (/(?:how can i save|budget swaps?|cheaper alternatives?|save money|reduce my bill|cut costs?|paise\s+(?:kaise\s+)?bachaye|sasta\s+vikalp|saste\s+swaps?)\b/.test(command)) {
       const swaps = this.recommendationEngine.getBudgetSwaps({ limit: 3 });
       if (swaps.length === 0) {
         say('No comparable cheaper swaps found for your current list.', 'info');
@@ -504,12 +511,13 @@ class App {
       return true;
     }
 
-    if (/^(?:help|commands|what can you do)\b/.test(command)) {
+    if (/^(?:help|commands|what can you do|madad|kya kar sakte ho)\b|^मदद(?:$|\s)/.test(command)) {
       say('Try: add 2 milk, remove bread, find organic under $5, total, undo, clear done', 'info');
       return true;
     }
 
-    if (/^(?:read|what'?s on|show|list)\b.*\blist\b/.test(command)) {
+    if (/^(?:read|what'?s on|show|list)\b.*\blist\b/.test(command) ||
+        /^(?:meri\s+list\s+(?:padho|batao|dikhao)|list\s+(?:padho|batao|dikhao))\b|^सूची\s+(?:पढ़ो|दिखाओ)(?:$|\s)/.test(command)) {
       const items = this.shoppingList.getAll();
       if (items.length === 0) {
         say('Your shopping list is empty', 'info');
@@ -532,7 +540,7 @@ class App {
       return true;
     }
 
-    if (/(?:what|which|show|list|any)\b.*\b(?:buy soon|due soon|need soon|replenish|replenishment|running low|restock)\b|\b(?:replenishment reminders?|due soon)\b/.test(command)) {
+    if (/(?:what|which|show|list|any)\b.*\b(?:buy soon|due soon|need soon|replenish|replenishment|running low|restock)\b|\b(?:replenishment reminders?|due soon|kya\s+khatam\s+ho\s+raha\s+hai|kya\s+lena\s+hai|restock\s+dikhao)\b/.test(command)) {
       const reminders = this.recommendationEngine.getReplenishmentReminders({ limit: 10 });
       if (reminders.length === 0) {
         say('You have no replenishment reminders right now.', 'info');
@@ -583,6 +591,8 @@ class App {
 
   _parseComparisonCommand(text) {
     const cleaned = String(text || '')
+      .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
+      .replace(/।/g, '')
       .trim()
       .replace(/[?!.]+$/g, '')
       .replace(/\s+/g, ' ');
@@ -596,37 +606,47 @@ class App {
       return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
     }
 
-    // 2. "is A cheaper than B"
-    match = cleaned.match(/^is\s+(.+?)\s+cheaper\s+than\s+(.+)$/i);
+    // 2. Hinglish: "A aur/ya B mein/me kaunsa/kaun sasta/behtar hai"
+    match = cleaned.match(/^(.+?)\s+(?:aur|ya)\s+(.+?)\s+(?:mein|me)\s+(?:kaunsa|kaun\s+sa|kaun)\s+(?:sasta|behtar|accha)(?:\s+hai)?$/i);
     if (match) {
       return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
     }
 
-    // 3. "what's the difference between A and B" / "difference between A and B"
-    match = cleaned.match(/^(?:what(?:'s|\s+is)\s+the\s+)?difference\s+between\s+(.+?)\s+and\s+(.+)$/i);
+    // 3. "is A cheaper than B" / Hinglish "kya A B se sasta hai" / "A B se sasta hai kya"
+    match = cleaned.match(/^is\s+(.+?)\s+cheaper\s+than\s+(.+)$/i) ||
+      cleaned.match(/^(?:kya\s+)?(.+?)\s+(.+?)\s+se\s+sasta\s+hai(?:\s+kya)?$/i);
     if (match) {
       return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
     }
 
-    // 4. "compare A vs/versus/with/to/and B"
-    match = cleaned.match(/^compare\s+(.+?)\s+(?:vs\.?|versus|with|to|and)\s+(.+)$/i);
+    // 4. "what's the difference between A and B" / Hinglish "A aur B mein kya farq/antar hai"
+    match = cleaned.match(/^(?:what(?:'s|\s+is)\s+the\s+)?difference\s+between\s+(.+?)\s+and\s+(.+)$/i) ||
+      cleaned.match(/^(.+?)\s+aur\s+(.+?)\s+(?:mein|me)\s+kya\s+(?:farq|fark|antar)\s+hai$/i);
     if (match) {
       return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
     }
 
-    // 5. "A vs B" / "A vs. B" / "A versus B"
+    // 5. "compare A vs/versus/with/to/and/aur B" / Hinglish "A aur/vs B compare karo"
+    match = cleaned.match(/^compare\s+(.+?)\s+(?:vs\.?|versus|with|to|and|aur)\s+(.+)$/i) ||
+      cleaned.match(/^(.+?)\s+(?:aur|vs\.?|versus)\s+(.+?)\s+(?:compare\s+karo|ki\s+tulna\s+karo)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 6. "A vs B" / "A vs. B" / "A versus B"
     match = cleaned.match(/^(.+?)\s+(?:vs\.?|versus)\s+(.+)$/i);
     if (match) {
       return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
     }
 
-    // 6. Single-product alternatives: "alternatives to A" / "substitutes for A" / "compare alternatives to A"
-    match = cleaned.match(/^(?:compare\s+)?(?:alternatives?|substitutes?)\s+(?:to|for)\s+(.+)$/i);
+    // 7. Single-product alternatives: "alternatives to A" / "substitutes for A" / Hinglish "A ke vikalp/alternatives"
+    match = cleaned.match(/^(?:compare\s+)?(?:alternatives?|substitutes?)\s+(?:to|for)\s+(.+)$/i) ||
+      cleaned.match(/^(.+?)\s+(?:ke|ka)\s+(?:vikalp|alternatives?|substitutes?)(?:\s+dikhao|\s+batao)?$/i);
     if (match) {
       return [stripPart(match[1])].filter(Boolean);
     }
 
-    // 7. Single-product compare: "compare A"
+    // 8. Single-product compare: "compare A"
     match = cleaned.match(/^compare\s+(.+)$/i);
     if (match) {
       return [stripPart(match[1])].filter(Boolean);

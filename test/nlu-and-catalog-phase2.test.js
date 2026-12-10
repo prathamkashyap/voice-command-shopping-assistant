@@ -1,10 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { CommandParser } from '../public/js/command-parser.js';
 import { ProductCatalog } from '../public/js/product-catalog.js';
 import { RecommendationEngine } from '../public/js/recommendation-engine.js';
 
-describe('Phase 2 NLU, Department Inference & Recommendations', () => {
+describe('Phase 2 & Stage 7 NLU, Department Inference & Recommendations', () => {
+  it('keeps public/js/command-parser.js and functions/command-parser.mjs byte-for-byte synchronized', () => {
+    const clientParser = readFileSync(new URL('../public/js/command-parser.js', import.meta.url), 'utf8');
+    const fnParser = readFileSync(new URL('../functions/command-parser.mjs', import.meta.url), 'utf8');
+    assert.equal(clientParser, fnParser);
+  });
+
   it('corrects phonetic speech mishearings and Hinglish grocery commands', () => {
     const parser = new CommandParser();
 
@@ -26,7 +33,59 @@ describe('Phase 2 NLU, Department Inference & Recommendations', () => {
     assert.equal(inrSearch.searchFilters.maxPrice, 50);
   });
 
-  it('infers grocery departments for custom items and guards empty lookups', () => {
+  it('parses Devanagari digits, Hindi vocabulary, and Hinglish suffix verbs', () => {
+    const parser = new CommandParser();
+
+    const devanagariAdd = parser.parseIntent('२ दूध जोड़ो');
+    assert.equal(devanagariAdd.action, 'add');
+    assert.deepEqual(devanagariAdd.items, [{ item: 'milk', quantity: 2, unit: null }]);
+
+    const devanagariUnit = parser.parseIntent('३ किलो सेब जोड़ो');
+    assert.equal(devanagariUnit.action, 'add');
+    assert.deepEqual(devanagariUnit.items, [{ item: 'apples', quantity: 3, unit: 'kg' }]);
+
+    const devanagariRemove = parser.parseIntent('रोटी हटाओ');
+    assert.equal(devanagariRemove.action, 'remove');
+    assert.deepEqual(devanagariRemove.items, [{ item: 'bread', quantity: 1, unit: null }]);
+
+    const hinglishSuffixAdd = parser.parseIntent('2 kilo seb daal do');
+    assert.equal(hinglishSuffixAdd.action, 'add');
+    assert.deepEqual(hinglishSuffixAdd.items, [{ item: 'apples', quantity: 2, unit: 'kg' }]);
+
+    const hinglishSuffixRemove = parser.parseIntent('tamatar nikal do');
+    assert.equal(hinglishSuffixRemove.action, 'remove');
+    assert.deepEqual(hinglishSuffixRemove.items, [{ item: 'tomatoes', quantity: 1, unit: null }]);
+
+    const hinglishModify = parser.parseIntent('doodh ko 3 kar do');
+    assert.equal(hinglishModify.action, 'modify');
+    assert.deepEqual(hinglishModify.items, [{ item: 'milk', quantity: 3, unit: null }]);
+
+    const hinglishSearch = parser.parseIntent('100 se kam seb dikha do');
+    assert.equal(hinglishSearch.action, 'search');
+    assert.equal(hinglishSearch.searchFilters.query, 'apples');
+    assert.equal(hinglishSearch.searchFilters.maxPrice, 100);
+  });
+
+  it('handles "aur" contextually and preserves unknown words without destructive normalization', () => {
+    const parser = new CommandParser();
+
+    const multi = parser.parseIntent('doodh aur seb add karo');
+    assert.equal(multi.action, 'multi');
+    assert.deepEqual(multi.items, [
+      { item: 'milk', quantity: 1, unit: null },
+      { item: 'apples', quantity: 1, unit: null },
+    ]);
+
+    const unknownDevanagari = parser.parseIntent('खिलौना जोड़ो');
+    assert.equal(unknownDevanagari.action, 'add');
+    assert.equal(unknownDevanagari.items[0].item, 'खिलौना');
+
+    const unknownEnglish = parser.parseIntent('add 2 dragonfruit');
+    assert.equal(unknownEnglish.action, 'add');
+    assert.deepEqual(unknownEnglish.items, [{ item: 'dragonfruit', quantity: 2, unit: null }]);
+  });
+
+  it('infers grocery departments for English and Hinglish custom items and guards empty lookups', () => {
     const catalog = new ProductCatalog();
     catalog.products = [{ id: 1, name: 'Milk', category: 'Dairy', keywords: ['milk'], substitutes: [] }];
 
@@ -34,6 +93,9 @@ describe('Phase 2 NLU, Department Inference & Recommendations', () => {
     assert.equal(catalog.inferCategory('Fresh Paneer'), 'Dairy');
     assert.equal(catalog.inferCategory('Basmati Rice'), 'Pantry');
     assert.equal(catalog.inferCategory('Herbal Toothpaste'), 'Personal Care');
+    assert.equal(catalog.inferCategory('Kesar Aam'), 'Produce');
+    assert.equal(catalog.inferCategory('Rohu Machli'), 'Meat');
+    assert.equal(catalog.inferCategory('Nariyal Paani'), 'Beverages');
     assert.equal(catalog.inferCategory('Mystery Gadget'), 'Other');
   });
 

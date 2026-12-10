@@ -192,7 +192,7 @@
                     <span class="status-label" data-i18n="tapToSpeak">Tap to speak</span>
                   </p>
                   <button type="button" id="continuousVoiceToggle" class="btn btn-ghost btn-sm handsfree-btn" aria-pressed="false" title="Toggle hands-free continuous listening">
-                    <span>Hands-free</span>
+                    <span data-i18n="handsFree">Hands-free</span>
                   </button>
                 </div>
                 <div class="recognized-text" id="recognizedText" aria-live="polite"></div>
@@ -327,7 +327,7 @@
 
             <section class="replenishment-section" id="replenishmentSection" hidden aria-label="Replenishment reminders">
               <div class="replenishment-header">
-                <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-chart"/></svg> <span>Replenishment Reminders</span></h3>
+                <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-chart"/></svg> <span data-i18n="replenishmentTitle">Replenishment Reminders</span></h3>
               </div>
               <div class="replenishment-list" id="replenishmentList"></div>
             </section>
@@ -342,8 +342,8 @@
 
           <section class="comparison-section card" id="comparisonSection" hidden aria-label="Product comparison">
             <div class="section-header">
-              <h2><svg class="section-icon" aria-hidden="true"><use href="#icon-chart"/></svg> <span>Product Comparison</span></h2>
-              <button id="closeComparison" class="btn btn-ghost btn-sm" aria-label="Close comparison">Close</button>
+              <h2><svg class="section-icon" aria-hidden="true"><use href="#icon-chart"/></svg> <span data-i18n="comparisonTitle">Product Comparison</span></h2>
+              <button id="closeComparison" class="btn btn-ghost btn-sm" aria-label="Close comparison" data-i18n="closeBtn">Close</button>
             </div>
             <div class="comparison-content" id="comparisonContent"></div>
           </section>
@@ -351,7 +351,7 @@
           <section class="search-section card" id="searchResultsSection" hidden aria-label="Search results">
             <div class="section-header">
               <h2>Catalog Search Results</h2>
-              <button id="closeSearch" class="btn btn-ghost btn-sm">Close</button>
+              <button id="closeSearch" class="btn btn-ghost btn-sm" data-i18n="closeBtn">Close</button>
             </div>
             <div class="search-results" id="searchResults"></div>
           </section>
@@ -369,7 +369,7 @@
             <input type="text" id="catalogSearchInput" class="catalog-search-input" placeholder="Search catalog by name, brand, or category…" data-i18n-placeholder="catalogSearchPlaceholder" aria-label="Search product catalog">
             <label class="organic-toggle">
               <input type="checkbox" id="catalogDealsOnly">
-              <span>Deals only</span>
+              <span data-i18n="dealsOnly">Deals only</span>
             </label>
             <label class="organic-toggle">
               <input type="checkbox" id="catalogOrganicOnly">
@@ -399,14 +399,14 @@
             <span class="budget-kpi-sub" id="insightCapStatus"></span>
           </div>
           <div class="card kpi-card">
-            <span class="budget-caption">Items in List</span>
+            <span class="budget-caption" data-i18n="itemsInListLabel">Items in List</span>
             <span class="budget-value" id="insightCount">0</span>
             <span class="budget-kpi-sub" id="insightUnpricedNote" hidden></span>
           </div>
         </div>
         <div class="card page-banner" id="budgetSwapsSection" hidden>
-          <h3>Cheaper Comparable Swaps</h3>
-          <p class="page-subtitle">Optional savings based on normalized unit price. Items are only swapped when you approve.</p>
+          <h3 data-i18n="budgetSwapsTitle">Cheaper Comparable Swaps</h3>
+          <p class="page-subtitle" data-i18n="budgetSwapsSubtitle">Optional savings based on normalized unit price. Items are only swapped when you approve.</p>
           <div class="budget-swaps-list" id="budgetSwapsList"></div>
         </div>
         <div class="card page-banner">
