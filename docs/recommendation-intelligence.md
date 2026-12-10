@@ -79,3 +79,33 @@ Stage 3 adds deterministic, local-first product co-occurrence intelligence using
   - `minConfidence = 0.35`
   - `minLift = 1.2`
 - **Blending & UI:** `getSuggestions()` reserves up to 2 of its 4 slots for catalog-backed `complementary` recommendations when sufficient evidence exists, deduplicates across all recommendation types, excludes items already on the shopping list, and never fabricates prices for uncatalogued custom products.
+
+## 8. Replenishment Prediction & Reminders (M2 Stage 4)
+
+Stage 4 turns verified inter-purchase intervals into deterministic replenishment predictions and user-controlled reminders without modifying Firestore collections, sync outbox schemas, or intent parser schemas.
+
+### Replenishment Prediction Model (`getReplenishmentPredictions`)
+
+- **Data source:** Uses Stage 2 `getAllProductStats({ includeLegacy: false, now })` (verified, non-deleted, non-reverted purchases only; supports >30-day intervals such as 35–45+ days).
+- **Estimated next date:** `estimatedNextPurchaseAt = lastPurchasedAt + medianIntervalDays * 86400000`.
+- **Confidence & Suppression Rules:**
+  - `0` occasions: no prediction.
+  - `1` occasion: `insufficient_history`, excluded from proactive reminders.
+  - `2` occasions: `low_confidence` (`preliminary`), excluded from proactive reminders.
+  - `3+` occasions with `isInconsistent` (`CV >= 0.5`): `inconsistent` (`suppressed`), no unreliable overdue claims, excluded from proactive reminders.
+  - `3+` consistent occasions: `medium` (3) or `high` (4+) confidence, classified as `overdue` (`daysUntilDue < 0`), `due_soon` (`0 <= daysUntilDue <= dueSoonDays`, default `3`), or `upcoming` (`daysUntilDue > dueSoonDays`).
+
+### Reminder Lifecycle & Account-Scoped Persistence (`getReplenishmentReminders`)
+
+- **Actions:** `dismissReminder()`, `snoozeReminder({ days })` (default `3`, validated `1–90`), `markReminderAdded()`, and `clearReminderState()`.
+- **Lifecycle rules:**
+  - Dismissing hides a reminder for the current purchase cycle (`lastPurchasedAtAtAction`).
+  - Snoozing hides a reminder until `snoozeUntil`, after which it reappears if still eligible.
+  - `markReminderAdded()` records `added` without creating a purchase event; while the item is on `shoppingList`, `excludeCurrentList` hides it, and if removed without a verified purchase it reappears if still eligible.
+  - Any newer verified purchase (`lastPurchasedAt > lastPurchasedAtAtAction`) automatically clears stale reminder state.
+- **Persistence choice:** Reminder state is persisted in `localStorage` under `voice_shopping_replenishment_reminders` when signed out and `voice_shopping_replenishment_reminders:<accountOwner>` when signed in, reloaded in `enterAccount()` and `leaveAccount()`. This keeps reminder state isolated per account across reloads without introducing IndexedDB v2 schema migrations or modifying `SyncOutbox` / Firestore sync; cross-device sync of reminder dismissals/snoozes is deferred to future work if needed.
+
+### UI & Voice Integration
+
+- **UI (`#replenishmentSection`):** Displays overdue and due-soon reminders separately from general suggestions with status badges, confidence tags, factual explanations, and explicit `Add to list`, `Snooze`, and `Dismiss` actions (never auto-modifying the shopping list).
+- **Voice meta-commands (`App.handleMetaCommand`):** Supports asking what items are due soon / need replenishing, asking what items are overdue, and snoozing an active reminder (`"remind me to buy <item> later"` / `"snooze <item>"`).

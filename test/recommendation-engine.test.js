@@ -709,4 +709,236 @@ describe('RecommendationEngine', () => {
     const uiSource = await fs.readFile(new URL('../public/js/ui.js', import.meta.url), 'utf8');
     assert.ok(uiSource.includes("complementary: 'Frequently bought together'"));
   });
+
+  it('computes Stage 4 replenishment predictions across confidence tiers, >30-day intervals, and inconsistency', () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    const ev = (id, productId, name, daysAgo, basketId) => ({
+      id, productId, name, category: 'Pantry', quantity: 1,
+      timestamp: now - daysAgo * dayMs, basketId,
+      status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now
+    });
+
+    engine.history = [
+      // 1 occasion -> insufficient_history (hidden unless includeInsufficient: true)
+      ev('o1', 1, 'Milk', 4, 'b1'),
+      // 2 occasions -> low_confidence / preliminary (not proactive eligible)
+      ev('a1', 2, 'Almond Milk', 14, 'b2'),
+      ev('a2', 2, 'Almond Milk', 6, 'b3'),
+      // 3 consistent occasions with 35-day median, last bought 36 days ago -> overdue, medium confidence
+      ev('d1', 10, 'Detergent', 106, 'b4'),
+      ev('d2', 10, 'Detergent', 71, 'b5'),
+      ev('d3', 10, 'Detergent', 36, 'b6'),
+      // 4 consistent occasions with 45-day median, last bought 43 days ago -> due_soon (2d left), high confidence
+      ev('c1', 11, 'Cooking Oil', 178, 'b7'),
+      ev('c2', 11, 'Cooking Oil', 133, 'b8'),
+      ev('c3', 11, 'Cooking Oil', 88, 'b9'),
+      ev('c4', 11, 'Cooking Oil', 43, 'b10'),
+      // 4 consistent occasions with 10-day median, last bought 2 days ago -> upcoming (8d left)
+      ev('y1', 12, 'Yogurt', 32, 'b11'),
+      ev('y2', 12, 'Yogurt', 22, 'b12'),
+      ev('y3', 12, 'Yogurt', 12, 'b13'),
+      ev('y4', 12, 'Yogurt', 2, 'b14'),
+      // 4 inconsistent occasions (intervals: 5, 5, 35 -> CV >= 0.5) -> suppressed
+      ev('v1', 13, 'Coffee Beans', 55, 'b15'),
+      ev('v2', 13, 'Coffee Beans', 20, 'b16'),
+      ev('v3', 13, 'Coffee Beans', 15, 'b17'),
+      ev('v4', 13, 'Coffee Beans', 10, 'b18'),
+      // Legacy & reverted events must be ignored
+      { id: 'leg1', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 11 * dayMs, basketId: 'b19', status: 'legacy', source: 'legacy', verified: false, deleted: false, updatedAt: now },
+      { id: 'rev1', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 18 * dayMs, basketId: 'b20', status: 'reverted', source: 'verified', verified: true, deleted: true, updatedAt: now }
+    ];
+
+    const defaultPreds = engine.getReplenishmentPredictions({ now });
+    assert.equal(defaultPreds.some(p => p.name === 'Milk'), false);
+
+    const allPreds = engine.getReplenishmentPredictions({ now, includeInsufficient: true });
+    const byName = Object.fromEntries(allPreds.map(p => [p.name, p]));
+
+    assert.equal(byName.Milk.dueStatus, 'insufficient_history');
+    assert.equal(byName.Milk.isProactiveEligible, false);
+
+    assert.equal(byName['Almond Milk'].dueStatus, 'low_confidence');
+    assert.equal(byName['Almond Milk'].predictionStatus, 'preliminary');
+    assert.equal(byName['Almond Milk'].isProactiveEligible, false);
+
+    assert.equal(byName.Detergent.dueStatus, 'overdue');
+    assert.equal(byName.Detergent.confidence, 'medium');
+    assert.equal(byName.Detergent.medianIntervalDays, 35);
+    assert.equal(byName.Detergent.daysOverdue, 1);
+    assert.equal(byName.Detergent.isProactiveEligible, true);
+
+    assert.equal(byName['Cooking Oil'].dueStatus, 'due_soon');
+    assert.equal(byName['Cooking Oil'].confidence, 'high');
+    assert.equal(byName['Cooking Oil'].medianIntervalDays, 45);
+    assert.equal(byName['Cooking Oil'].daysUntilDue, 2);
+    assert.equal(byName['Cooking Oil'].isProactiveEligible, true);
+
+    assert.equal(byName.Yogurt.dueStatus, 'upcoming');
+    assert.equal(byName.Yogurt.isProactiveEligible, false);
+
+    assert.equal(byName['Coffee Beans'].dueStatus, 'inconsistent');
+    assert.equal(byName['Coffee Beans'].predictionStatus, 'suppressed');
+    assert.equal(byName['Coffee Beans'].isProactiveEligible, false);
+
+    const reminders = engine.getReplenishmentReminders({ now });
+    assert.deepEqual(reminders.map(r => r.name), ['Detergent', 'Cooking Oil']);
+  });
+
+  it('supports custom products, dismiss/snooze/added lifecycle, and new-purchase reset', () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    let currentList = [];
+    const customEngine = new RecommendationEngine({ getAll: () => currentList }, catalog);
+
+    const ev = (id, name, daysAgo, basketId) => ({
+      id, productId: null, name, category: 'Pantry', quantity: 1,
+      timestamp: now - daysAgo * dayMs, basketId,
+      status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now
+    });
+
+    // Custom product "Local Honey" on a 7-day cycle, last bought 8 days ago (overdue by 1 day)
+    customEngine.history = [
+      ev('h1', 'Local Honey', 29, 'b1'),
+      ev('h2', 'Local Honey', 22, 'b2'),
+      ev('h3', 'Local Honey', 15, 'b3'),
+      ev('h4', 'Local Honey', 8, 'b4')
+    ];
+
+    let reminders = customEngine.getReplenishmentReminders({ now });
+    assert.equal(reminders.length, 1);
+    assert.equal(reminders[0].productKey, 'custom:local honey');
+
+    // Invalid snooze durations must throw
+    assert.throws(() => customEngine.snoozeReminder('custom:local honey', { days: 0, now }), /between 1 and 90/);
+    assert.throws(() => customEngine.snoozeReminder('custom:local honey', { days: -2, now }), /between 1 and 90/);
+    assert.throws(() => customEngine.snoozeReminder('custom:local honey', { days: 91, now }), /between 1 and 90/);
+    assert.equal(customEngine.snoozeReminder('custom:unknown', { days: 3, now }), null);
+
+    // Snooze for 3 days: hidden before expiry, reappears at/after expiry
+    customEngine.snoozeReminder('custom:local honey', { days: 3, now });
+    assert.equal(customEngine.getReplenishmentReminders({ now: now + 2 * dayMs }).length, 0);
+    assert.equal(customEngine.getReplenishmentReminders({ now: now + 3 * dayMs }).length, 1);
+
+    // markReminderAdded does not create a purchase event; hidden while on list, reappears if removed without purchase
+    const historyLenBefore = customEngine.history.length;
+    const addedRecord = customEngine.markReminderAdded('custom:local honey', { now });
+    assert.equal(addedRecord.status, 'added');
+    assert.equal(customEngine.history.length, historyLenBefore);
+
+    currentList = [{ id: 'list-1', name: 'Local Honey', category: 'Pantry', quantity: 1 }];
+    assert.equal(customEngine.getReplenishmentReminders({ now }).length, 0);
+
+    currentList = [];
+    assert.equal(customEngine.getReplenishmentReminders({ now }).length, 1);
+
+    // Dismiss hides for current cycle, then resets after a newer verified purchase
+    customEngine.dismissReminder('custom:local honey', { now });
+    assert.equal(customEngine.getReplenishmentReminders({ now }).length, 0);
+
+    customEngine.history.push({
+      id: 'h5', productId: null, name: 'Local Honey', category: 'Pantry', quantity: 1,
+      timestamp: now, basketId: 'b5',
+      status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now
+    });
+    // 7 days later (due_soon / overdue again), dismissed state from previous cycle is cleared
+    const laterReminders = customEngine.getReplenishmentReminders({ now: now + 8 * dayMs });
+    assert.equal(laterReminders.length, 1);
+  });
+
+  it('persists reminder state per account and reloads cleanly on enterAccount / leaveAccount', () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    const makeHistory = () => [
+      { id: 'm1', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 21 * dayMs, basketId: 'b1', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+      { id: 'm2', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 14 * dayMs, basketId: 'b2', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+      { id: 'm3', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 7 * dayMs, basketId: 'b3', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now }
+    ];
+
+    engine.enterAccount('user-a', makeHistory());
+    engine.dismissReminder('catalog:1', { now });
+    assert.equal(engine.getReplenishmentReminders({ now }).length, 0);
+    assert.ok(storage['voice_shopping_replenishment_reminders:user-a']);
+
+    // Different account does not inherit user-a's dismissal
+    engine.enterAccount('user-b', makeHistory());
+    assert.equal(engine.getReplenishmentReminders({ now }).length, 1);
+
+    // Reloading user-a restores dismissal
+    engine.enterAccount('user-a', makeHistory());
+    assert.equal(engine.getReplenishmentReminders({ now }).length, 0);
+
+    // Leaving account restores signed-out state
+    engine.leaveAccount();
+    assert.equal(engine.accountOwner, null);
+  });
+
+  it('App reminder helpers and voice meta-commands handle due-soon, overdue, snooze, and failed-add safety', async () => {
+    const prevDoc = global.document;
+    global.document = { addEventListener: () => {} };
+    try {
+      const { App } = await import('../public/js/app.js');
+      const dayMs = 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      engine.history = [
+        { id: 'm1', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 22 * dayMs, basketId: 'b1', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+        { id: 'm2', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 15 * dayMs, basketId: 'b2', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+        { id: 'm3', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 8 * dayMs, basketId: 'b3', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now }
+      ];
+
+      const listItems = [];
+      let failAdd = true;
+      const spoken = [];
+      const mockApp = {
+        shoppingList: {
+          getAll: () => listItems,
+          add(item) {
+            if (failAdd) return false;
+            listItems.push(item);
+            return item;
+          }
+        },
+        productCatalog: catalog,
+        recommendationEngine: engine,
+        ui: {
+          render() {},
+          renderReplenishmentReminders() {},
+          showToast() {}
+        },
+        speak(msg) { spoken.push(msg); },
+        clearCompleted() {},
+        clearList() {}
+      };
+
+      const [reminder] = engine.getReplenishmentReminders({ now });
+      assert.ok(reminder);
+
+      // Failed add must NOT call markReminderAdded
+      assert.equal(App.prototype.addReminderItem.call(mockApp, reminder), false);
+      assert.equal(engine.reminderState.has(reminder.productKey), false);
+
+      // Successful add marks reminder added without creating a purchase event, and prevents duplicate adds
+      failAdd = false;
+      const historyCountBefore = engine.history.length;
+      assert.equal(App.prototype.addReminderItem.call(mockApp, reminder), true);
+      assert.equal(engine.history.length, historyCountBefore);
+      assert.equal(engine.reminderState.get(reminder.productKey)?.status, 'added');
+      assert.equal(App.prototype.addReminderItem.call(mockApp, reminder), false);
+
+      // Remove from list without purchase -> reminder reappears for voice queries
+      listItems.length = 0;
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'what items are overdue'), true);
+      assert.ok(spoken.at(-1).includes('Milk'));
+
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'what should I buy soon'), true);
+      assert.ok(spoken.at(-1).includes('Milk'));
+
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'remind me to buy milk later'), true);
+      assert.ok(spoken.at(-1).includes('Snoozed Milk for 3 days'));
+      assert.equal(engine.getReplenishmentReminders().length, 0);
+    } finally {
+      if (prevDoc === undefined) delete global.document;
+      else global.document = prevDoc;
+    }
+  });
 });

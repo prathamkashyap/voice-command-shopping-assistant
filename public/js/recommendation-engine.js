@@ -1,5 +1,6 @@
 const HISTORY_KEY = 'voice_shopping_history';
 const BASKET_KEY = 'voice_shopping_basket_id';
+const REMINDER_STATE_KEY = 'voice_shopping_replenishment_reminders';
 const DEFAULT_MAX_HISTORY = 50;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_WINDOW_DAYS = 30;
@@ -10,6 +11,10 @@ const DEFAULT_MIN_TOTAL_TRIPS = 3;
 const DEFAULT_MIN_PAIR_TRIPS = 2;
 const DEFAULT_MIN_CONFIDENCE = 0.35;
 const DEFAULT_MIN_LIFT = 1.2;
+const DEFAULT_DUE_SOON_DAYS = 3;
+const DEFAULT_SNOOZE_DAYS = 3;
+const MAX_SNOOZE_DAYS = 90;
+const DEFAULT_MAX_REMINDERS = 5;
 
 function normalizeNonNegativeNumber(value, fallback) {
   if (value === null || value === undefined || value === '') return fallback;
@@ -88,6 +93,7 @@ export class RecommendationEngine {
     this.accountOwner = null;
     this.currentBasketId = this.loadBasketId();
     this.history = this.loadHistory();
+    this.reminderState = this.loadReminderState();
   }
 
   loadBasketId() {
@@ -143,6 +149,51 @@ export class RecommendationEngine {
     }
   }
 
+  _getReminderStorageKey() {
+    return this.accountOwner !== null
+      ? `${REMINDER_STATE_KEY}:${this.accountOwner}`
+      : REMINDER_STATE_KEY;
+  }
+
+  loadReminderState() {
+    const result = new Map();
+    try {
+      const raw = localStorage.getItem(this._getReminderStorageKey());
+      if (!raw) return result;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return result;
+      for (const [productKey, entry] of Object.entries(parsed)) {
+        if (!productKey || !entry || typeof entry !== 'object') continue;
+        const status = entry.status;
+        if (status !== 'dismissed' && status !== 'snoozed' && status !== 'added') continue;
+        const actionAt = Number(entry.actionAt);
+        const lastPurchasedAtAtAction = Number(entry.lastPurchasedAtAtAction);
+        const snoozeUntil = entry.snoozeUntil == null ? null : Number(entry.snoozeUntil);
+        if (!Number.isFinite(actionAt) || !Number.isFinite(lastPurchasedAtAtAction)) continue;
+        if (status === 'snoozed' && (!Number.isFinite(snoozeUntil) || snoozeUntil <= 0)) continue;
+        result.set(productKey, {
+          productKey,
+          status,
+          actionAt,
+          lastPurchasedAtAtAction,
+          snoozeUntil: status === 'snoozed' ? snoozeUntil : null
+        });
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return result;
+  }
+
+  saveReminderState() {
+    try {
+      const serialized = Object.fromEntries(this.reminderState.entries());
+      localStorage.setItem(this._getReminderStorageKey(), JSON.stringify(serialized));
+    } catch (e) {
+      console.error('Failed to save reminder state:', e);
+    }
+  }
+
   enterAccount(owner, accountHistory = []) {
     this.accountOwner = owner;
     const normalized = Array.isArray(accountHistory)
@@ -150,6 +201,7 @@ export class RecommendationEngine {
       : [];
     this.history = normalized;
     this.currentBasketId = makeId();
+    this.reminderState = this.loadReminderState();
   }
 
   leaveAccount() {
@@ -157,6 +209,7 @@ export class RecommendationEngine {
     this.accountOwner = null;
     this.currentBasketId = this.loadBasketId();
     this.history = this.loadHistory();
+    this.reminderState = this.loadReminderState();
     return true;
   }
 
@@ -1183,5 +1236,322 @@ export class RecommendationEngine {
     }
 
     return suggestions.slice(0, 4);
+  }
+
+  _buildReplenishmentReason({ name, purchaseOccasions, medianIntervalDays, daysSinceLastPurchase, daysUntilDue, dueStatus, confidence, isInconsistent }) {
+    if (purchaseOccasions <= 1 || dueStatus === 'insufficient_history') {
+      return `Purchased ${name} once recently — not enough history to predict replenishment.`;
+    }
+    if (isInconsistent || dueStatus === 'inconsistent') {
+      return `Purchase timing for ${name} varies too much to reliably predict replenishment.`;
+    }
+    const intervalDays = Math.max(1, Math.round(medianIntervalDays));
+    const sinceDays = Math.max(0, Math.round(daysSinceLastPurchase));
+    if (confidence === 'low' || purchaseOccasions === 2) {
+      return `Preliminary ~${intervalDays}-day interval from 2 purchases of ${name}; more history needed for reminders.`;
+    }
+    if (dueStatus === 'overdue') {
+      const overdueDays = Math.max(1, Math.round(Math.abs(daysUntilDue)));
+      return `Usually purchased every ~${intervalDays} days. Last bought ${sinceDays} days ago (~${overdueDays} day${overdueDays === 1 ? '' : 's'} past estimated replenishment).`;
+    }
+    if (dueStatus === 'due_soon') {
+      const remainingDays = Math.max(0, Math.round(daysUntilDue));
+      if (remainingDays === 0) {
+        return `Usually purchased every ~${intervalDays} days. Estimated replenishment is today.`;
+      }
+      return `Usually purchased every ~${intervalDays} days. Estimated replenishment in ~${remainingDays} day${remainingDays === 1 ? '' : 's'}.`;
+    }
+    const remainingDays = Math.max(1, Math.round(daysUntilDue));
+    return `Usually purchased every ~${intervalDays} days. Estimated replenishment in ~${remainingDays} day${remainingDays === 1 ? '' : 's'}.`;
+  }
+
+  getReplenishmentPredictions({
+    now = Date.now(),
+    dueSoonDays = DEFAULT_DUE_SOON_DAYS,
+    includeInsufficient = false,
+    excludeCurrentList = false
+  } = {}) {
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const safeDueSoonDays = normalizeNonNegativeNumber(dueSoonDays, DEFAULT_DUE_SOON_DAYS);
+    const statsList = this.getAllProductStats({ includeLegacy: false, now: safeNow });
+    const predictions = [];
+
+    const statusRank = { overdue: 0, due_soon: 1, upcoming: 2, low_confidence: 3, inconsistent: 4, insufficient_history: 5 };
+    const confidenceRank = { high: 0, medium: 1, low: 2, historical: 3, none: 4 };
+
+    for (const stats of statsList) {
+      if (excludeCurrentList && this._isItemOnCurrentList(stats)) {
+        continue;
+      }
+
+      if (stats.purchaseOccasions <= 1) {
+        if (!includeInsufficient) continue;
+        const entry = {
+          productKey: stats.productKey,
+          productId: stats.productId,
+          name: stats.name,
+          category: stats.category,
+          purchaseOccasions: stats.purchaseOccasions,
+          lastPurchasedAt: stats.lastPurchasedAt,
+          daysSinceLastPurchase: stats.daysSinceLastPurchase,
+          medianIntervalDays: null,
+          averageIntervalDays: null,
+          estimatedNextPurchaseAt: null,
+          daysUntilDue: null,
+          daysOverdue: 0,
+          confidence: stats.confidence,
+          isInconsistent: false,
+          predictionStatus: 'insufficient_history',
+          dueStatus: 'insufficient_history',
+          isProactiveEligible: false
+        };
+        entry.reason = this._buildReplenishmentReason(entry);
+        predictions.push(entry);
+        continue;
+      }
+
+      if (stats.isInconsistent) {
+        const entry = {
+          productKey: stats.productKey,
+          productId: stats.productId,
+          name: stats.name,
+          category: stats.category,
+          purchaseOccasions: stats.purchaseOccasions,
+          lastPurchasedAt: stats.lastPurchasedAt,
+          daysSinceLastPurchase: stats.daysSinceLastPurchase,
+          medianIntervalDays: stats.medianIntervalDays,
+          averageIntervalDays: stats.averageIntervalDays,
+          estimatedNextPurchaseAt: null,
+          daysUntilDue: null,
+          daysOverdue: 0,
+          confidence: stats.confidence,
+          isInconsistent: true,
+          predictionStatus: 'suppressed',
+          dueStatus: 'inconsistent',
+          isProactiveEligible: false
+        };
+        entry.reason = this._buildReplenishmentReason(entry);
+        predictions.push(entry);
+        continue;
+      }
+
+      if (!stats.medianIntervalDays || stats.medianIntervalDays <= 0) {
+        continue;
+      }
+
+      const estimatedNextPurchaseAt = Math.round(stats.lastPurchasedAt + stats.medianIntervalDays * MS_PER_DAY);
+      const daysUntilDue = roundTo((estimatedNextPurchaseAt - safeNow) / MS_PER_DAY, 2);
+      const daysOverdue = daysUntilDue < 0 ? roundTo(Math.abs(daysUntilDue), 2) : 0;
+
+      if (stats.purchaseOccasions === 2 || stats.confidence === 'low') {
+        const entry = {
+          productKey: stats.productKey,
+          productId: stats.productId,
+          name: stats.name,
+          category: stats.category,
+          purchaseOccasions: stats.purchaseOccasions,
+          lastPurchasedAt: stats.lastPurchasedAt,
+          daysSinceLastPurchase: stats.daysSinceLastPurchase,
+          medianIntervalDays: stats.medianIntervalDays,
+          averageIntervalDays: stats.averageIntervalDays,
+          estimatedNextPurchaseAt,
+          daysUntilDue,
+          daysOverdue,
+          confidence: 'low',
+          isInconsistent: false,
+          predictionStatus: 'preliminary',
+          dueStatus: 'low_confidence',
+          isProactiveEligible: false
+        };
+        entry.reason = this._buildReplenishmentReason(entry);
+        predictions.push(entry);
+        continue;
+      }
+
+      let dueStatus = 'upcoming';
+      if (daysUntilDue < 0) {
+        dueStatus = 'overdue';
+      } else if (daysUntilDue <= safeDueSoonDays) {
+        dueStatus = 'due_soon';
+      }
+
+      const entry = {
+        productKey: stats.productKey,
+        productId: stats.productId,
+        name: stats.name,
+        category: stats.category,
+        purchaseOccasions: stats.purchaseOccasions,
+        lastPurchasedAt: stats.lastPurchasedAt,
+        daysSinceLastPurchase: stats.daysSinceLastPurchase,
+        medianIntervalDays: stats.medianIntervalDays,
+        averageIntervalDays: stats.averageIntervalDays,
+        estimatedNextPurchaseAt,
+        daysUntilDue,
+        daysOverdue,
+        confidence: stats.confidence,
+        isInconsistent: false,
+        predictionStatus: stats.confidence === 'high' ? 'high_confidence' : 'medium_confidence',
+        dueStatus,
+        isProactiveEligible: dueStatus === 'overdue' || dueStatus === 'due_soon'
+      };
+      entry.reason = this._buildReplenishmentReason(entry);
+      predictions.push(entry);
+    }
+
+    return predictions.sort((a, b) => {
+      const rankDiff = (statusRank[a.dueStatus] ?? 99) - (statusRank[b.dueStatus] ?? 99);
+      if (rankDiff !== 0) return rankDiff;
+      const aDue = a.daysUntilDue ?? Number.POSITIVE_INFINITY;
+      const bDue = b.daysUntilDue ?? Number.POSITIVE_INFINITY;
+      if (aDue !== bDue) return aDue - bDue;
+      const confDiff = (confidenceRank[a.confidence] ?? 99) - (confidenceRank[b.confidence] ?? 99);
+      if (confDiff !== 0) return confDiff;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  _resolveReminderTarget(productOrKey, { now = Date.now(), dueSoonDays = DEFAULT_DUE_SOON_DAYS } = {}) {
+    const key = typeof productOrKey === 'string'
+      ? productOrKey.trim()
+      : this.getProductIdentity(productOrKey);
+    if (!key) return null;
+    const predictions = this.getReplenishmentPredictions({
+      now,
+      dueSoonDays,
+      includeInsufficient: false,
+      excludeCurrentList: false
+    });
+    const prediction = predictions.find(item => item.productKey === key) || null;
+    if (!prediction) return null;
+    return { productKey: key, prediction };
+  }
+
+  getReplenishmentReminders({
+    now = Date.now(),
+    dueSoonDays = DEFAULT_DUE_SOON_DAYS,
+    limit = DEFAULT_MAX_REMINDERS,
+    includeSnoozed = false,
+    includeDismissed = false,
+    excludeCurrentList = true
+  } = {}) {
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const safeLimit = normalizeNonNegativeNumber(limit, DEFAULT_MAX_REMINDERS);
+    const predictions = this.getReplenishmentPredictions({
+      now: safeNow,
+      dueSoonDays,
+      includeInsufficient: false,
+      excludeCurrentList: false
+    });
+
+    let stateChanged = false;
+    for (const prediction of predictions) {
+      const existingState = this.reminderState.get(prediction.productKey);
+      if (existingState && prediction.lastPurchasedAt > existingState.lastPurchasedAtAtAction) {
+        this.reminderState.delete(prediction.productKey);
+        stateChanged = true;
+      }
+    }
+    if (stateChanged) {
+      this.saveReminderState();
+    }
+
+    const reminders = [];
+    for (const prediction of predictions) {
+      if (!prediction.isProactiveEligible) continue;
+      if (excludeCurrentList && this._isItemOnCurrentList(prediction)) continue;
+
+      const state = this.reminderState.get(prediction.productKey);
+      let reminderStatus = 'active';
+      let snoozeUntil = null;
+
+      if (state?.status === 'dismissed') {
+        if (!includeDismissed) continue;
+        reminderStatus = 'dismissed';
+      } else if (state?.status === 'snoozed' && Number.isFinite(state.snoozeUntil)) {
+        if (safeNow < state.snoozeUntil) {
+          if (!includeSnoozed) continue;
+          reminderStatus = 'snoozed';
+          snoozeUntil = state.snoozeUntil;
+        }
+      } else if (state?.status === 'added') {
+        reminderStatus = 'active';
+      }
+
+      reminders.push({
+        ...prediction,
+        reminderStatus,
+        snoozeUntil
+      });
+    }
+
+    return reminders.slice(0, safeLimit);
+  }
+
+  dismissReminder(productOrKey, { now = Date.now(), dueSoonDays = DEFAULT_DUE_SOON_DAYS } = {}) {
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const resolved = this._resolveReminderTarget(productOrKey, { now: safeNow, dueSoonDays });
+    if (!resolved || !resolved.prediction.isProactiveEligible) {
+      return null;
+    }
+    const record = {
+      productKey: resolved.productKey,
+      status: 'dismissed',
+      actionAt: safeNow,
+      lastPurchasedAtAtAction: resolved.prediction.lastPurchasedAt,
+      snoozeUntil: null
+    };
+    this.reminderState.set(resolved.productKey, record);
+    this.saveReminderState();
+    return record;
+  }
+
+  snoozeReminder(productOrKey, { days = DEFAULT_SNOOZE_DAYS, now = Date.now(), dueSoonDays = DEFAULT_DUE_SOON_DAYS } = {}) {
+    const numericDays = Number(days);
+    if (!Number.isFinite(numericDays) || numericDays <= 0 || numericDays > MAX_SNOOZE_DAYS) {
+      throw new Error(`Snooze duration must be between 1 and ${MAX_SNOOZE_DAYS} days.`);
+    }
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const resolved = this._resolveReminderTarget(productOrKey, { now: safeNow, dueSoonDays });
+    if (!resolved || !resolved.prediction.isProactiveEligible) {
+      return null;
+    }
+    const record = {
+      productKey: resolved.productKey,
+      status: 'snoozed',
+      actionAt: safeNow,
+      lastPurchasedAtAtAction: resolved.prediction.lastPurchasedAt,
+      snoozeUntil: safeNow + Math.round(numericDays * MS_PER_DAY)
+    };
+    this.reminderState.set(resolved.productKey, record);
+    this.saveReminderState();
+    return record;
+  }
+
+  markReminderAdded(productOrKey, { now = Date.now(), dueSoonDays = DEFAULT_DUE_SOON_DAYS } = {}) {
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const resolved = this._resolveReminderTarget(productOrKey, { now: safeNow, dueSoonDays });
+    if (!resolved || !resolved.prediction.isProactiveEligible) {
+      return null;
+    }
+    const record = {
+      productKey: resolved.productKey,
+      status: 'added',
+      actionAt: safeNow,
+      lastPurchasedAtAtAction: resolved.prediction.lastPurchasedAt,
+      snoozeUntil: null
+    };
+    this.reminderState.set(resolved.productKey, record);
+    this.saveReminderState();
+    return record;
+  }
+
+  clearReminderState(productOrKey) {
+    const key = typeof productOrKey === 'string'
+      ? productOrKey.trim()
+      : this.getProductIdentity(productOrKey);
+    if (!key || !this.reminderState.has(key)) return false;
+    this.reminderState.delete(key);
+    this.saveReminderState();
+    return true;
   }
 }

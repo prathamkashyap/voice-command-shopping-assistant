@@ -7,6 +7,8 @@ export class UI {
     this.shoppingListEl = document.getElementById('shoppingList');
     this.emptyStateEl = document.getElementById('emptyState');
     this.listCountEl = document.getElementById('listCount');
+    this.replenishmentSectionEl = document.getElementById('replenishmentSection');
+    this.replenishmentListEl = document.getElementById('replenishmentList');
     this.suggestionsSectionEl = document.getElementById('suggestionsSection');
     this.suggestionsListEl = document.getElementById('suggestionsList');
     this.searchResultsSectionEl = document.getElementById('searchResultsSection');
@@ -108,6 +110,7 @@ export class UI {
 
   render() {
     this.renderShoppingList();
+    this.renderReplenishmentReminders();
     this.renderSuggestions();
     this.renderCatalogPage();
     this.renderBudgetInsights();
@@ -325,6 +328,57 @@ export class UI {
     });
 
     return div;
+  }
+
+  renderReplenishmentReminders(reminders = this.app.recommendationEngine?.getReplenishmentReminders?.() || []) {
+    if (!this.replenishmentSectionEl || !this.replenishmentListEl) return;
+
+    if (!reminders || reminders.length === 0) {
+      this.replenishmentSectionEl.hidden = true;
+      this.replenishmentListEl.innerHTML = '';
+      return;
+    }
+
+    this.replenishmentSectionEl.hidden = false;
+    this.replenishmentListEl.innerHTML = '';
+
+    for (const reminder of reminders) {
+      const div = document.createElement('div');
+      div.className = `replenishment-item replenishment-item--${reminder.dueStatus}`;
+      div.dataset.productKey = reminder.productKey;
+
+      const isOverdue = reminder.dueStatus === 'overdue';
+      const statusLabel = isOverdue ? 'Overdue' : 'Due soon';
+      const confidenceLabel = reminder.confidence === 'high' ? 'High confidence' : 'Medium confidence';
+
+      div.innerHTML = `
+        <div class="replenishment-info">
+          <div class="replenishment-name">${this.escapeHtml(reminder.name)}</div>
+          <div class="replenishment-meta">
+            <span class="replenishment-badge replenishment-badge--${this.escapeHtml(reminder.dueStatus)}">${statusLabel}</span>
+            <span class="replenishment-confidence">${confidenceLabel}</span>
+            <span class="replenishment-reason">${this.escapeHtml(reminder.reason)}</span>
+          </div>
+        </div>
+        <div class="replenishment-actions">
+          <button type="button" class="btn btn-primary btn-sm replenishment-add-btn">${icon('plus', 'ui-icon--sm')}<span>Add to list</span></button>
+          <button type="button" class="btn btn-secondary btn-sm replenishment-snooze-btn">Snooze</button>
+          <button type="button" class="btn btn-ghost btn-sm replenishment-dismiss-btn">Dismiss</button>
+        </div>
+      `;
+
+      div.querySelector('.replenishment-add-btn')?.addEventListener('click', () => {
+        this.app.addReminderItem(reminder);
+      });
+      div.querySelector('.replenishment-snooze-btn')?.addEventListener('click', () => {
+        this.app.snoozeReminderItem(reminder);
+      });
+      div.querySelector('.replenishment-dismiss-btn')?.addEventListener('click', () => {
+        this.app.dismissReminderItem(reminder);
+      });
+
+      this.replenishmentListEl.appendChild(div);
+    }
   }
 
   renderSuggestions(suggestions = this.app.recommendationEngine.getSuggestions()) {

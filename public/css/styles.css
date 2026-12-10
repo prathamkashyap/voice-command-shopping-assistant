@@ -1262,7 +1262,102 @@ body {
   outline-offset: 2px;
 }
 
-/* ============ Suggestions & Search Results ============ */
+/* ============ Replenishment Reminders, Suggestions & Search Results ============ */
+
+.replenishment-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.replenishment-header h3 {
+  display: flex;
+  align-items: center;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.replenishment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.replenishment-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--transition);
+}
+
+.replenishment-item:hover {
+  border-color: var(--primary);
+}
+
+.replenishment-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.replenishment-name {
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.replenishment-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  flex-wrap: wrap;
+}
+
+.replenishment-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.replenishment-badge--overdue {
+  background: var(--error-light);
+  color: var(--error);
+}
+
+.replenishment-badge--due_soon {
+  background: var(--warning-light);
+  color: var(--warning);
+}
+
+.replenishment-confidence {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.replenishment-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
 
 .suggestions-section {
   margin-top: 18px;

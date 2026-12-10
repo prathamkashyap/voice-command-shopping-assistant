@@ -497,6 +497,52 @@ class App {
       return true;
     }
 
+    if (/(?:what|which|show|list|any)\b.*\boverdue\b|\boverdue\b\s+(?:items?|products?|groceries|reminders?)/.test(command)) {
+      const overdue = this.recommendationEngine.getReplenishmentReminders({ limit: 10 })
+        .filter(item => item.dueStatus === 'overdue');
+      if (overdue.length === 0) {
+        say('You have no overdue replenishment items right now.', 'info');
+      } else {
+        const names = overdue.slice(0, 5).map(item => item.name).join(', ');
+        say(`Overdue items: ${names}.`, 'info');
+      }
+      return true;
+    }
+
+    if (/(?:what|which|show|list|any)\b.*\b(?:buy soon|due soon|need soon|replenish|replenishment|running low|restock)\b|\b(?:replenishment reminders?|due soon)\b/.test(command)) {
+      const reminders = this.recommendationEngine.getReplenishmentReminders({ limit: 10 });
+      if (reminders.length === 0) {
+        say('You have no replenishment reminders right now.', 'info');
+      } else {
+        const summary = reminders.slice(0, 5)
+          .map(item => `${item.name} (${item.dueStatus === 'overdue' ? 'overdue' : 'due soon'})`)
+          .join(', ');
+        say(`Items to buy soon: ${summary}.`, 'info');
+      }
+      return true;
+    }
+
+    const snoozeMatch = command.match(/^(?:remind me(?:\s+later)?\s+to\s+buy|snooze)\s+(.+?)(?:\s+later|\s+for\s+(\d+)\s+days?)?$/);
+    if (snoozeMatch) {
+      const targetName = snoozeMatch[1].trim().replace(/\s+/g, ' ');
+      const requestedDays = snoozeMatch[2] ? Number(snoozeMatch[2]) : 3;
+      const activeReminders = this.recommendationEngine.getReplenishmentReminders({ limit: 20 });
+      const match = activeReminders.find(r => r.name.toLowerCase().trim() === targetName) ||
+        activeReminders.find(r => r.name.toLowerCase().includes(targetName) || targetName.includes(r.name.toLowerCase()));
+      if (!match) {
+        say(`No active replenishment reminder found for ${targetName}.`, 'warning');
+      } else {
+        try {
+          this.recommendationEngine.snoozeReminder(match.productKey, { days: requestedDays });
+          this.ui.renderReplenishmentReminders?.();
+          say(`Snoozed ${match.name} for ${requestedDays} day${requestedDays === 1 ? '' : 's'}.`, 'success');
+        } catch (err) {
+          say(err.message, 'warning');
+        }
+      }
+      return true;
+    }
+
     return false;
   }
 
@@ -640,9 +686,84 @@ class App {
     this.updateSuggestions();
   }
 
+  addReminderItem(reminder) {
+    if (!reminder) return false;
+    const currentItems = this.shoppingList.getAll();
+    const targetName = String(reminder.name || '').toLowerCase().trim();
+    const alreadyOnList = currentItems.some(item =>
+      (reminder.productId != null && item.productId != null && String(item.productId) === String(reminder.productId)) ||
+      String(item.name || '').toLowerCase().trim() === targetName
+    );
+    if (alreadyOnList) {
+      this.ui.renderReplenishmentReminders?.();
+      this.ui.showToast(`${reminder.name} is already on your shopping list`, 'info');
+      return false;
+    }
+
+    const product = (reminder.productId != null && this.productCatalog?.getById?.(reminder.productId)) ||
+      this.productCatalog?.findBestMatch?.(reminder.name) || null;
+    const newItem = {
+      id: crypto.randomUUID(),
+      name: product?.name || reminder.name,
+      category: product?.category || reminder.category || 'Other',
+      quantity: 1,
+      unit: product?.size || 'pcs',
+      productId: product?.id ?? reminder.productId ?? undefined,
+      completed: false
+    };
+
+    try {
+      const result = this.shoppingList.add(newItem);
+      if (result === false) {
+        this.ui.showToast(`Could not add ${reminder.name} to your shopping list`, 'error');
+        return false;
+      }
+    } catch (error) {
+      this.ui.showToast(error?.message || `Could not add ${reminder.name}`, 'error');
+      return false;
+    }
+
+    this.recommendationEngine.markReminderAdded(reminder.productKey);
+    this.ui.render();
+    const message = `Added ${newItem.name} to your shopping list`;
+    this.ui.showToast(message, 'success');
+    this.speak(message);
+    return true;
+  }
+
+  snoozeReminderItem(reminder, days = 3) {
+    if (!reminder) return null;
+    try {
+      const record = this.recommendationEngine.snoozeReminder(reminder.productKey, { days });
+      this.ui.renderReplenishmentReminders?.();
+      if (record) {
+        const message = `Snoozed ${reminder.name} for ${days} day${days === 1 ? '' : 's'}`;
+        this.ui.showToast(message, 'info');
+        this.speak(message);
+      }
+      return record;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      return null;
+    }
+  }
+
+  dismissReminderItem(reminder) {
+    if (!reminder) return null;
+    const record = this.recommendationEngine.dismissReminder(reminder.productKey);
+    this.ui.renderReplenishmentReminders?.();
+    if (record) {
+      const message = `Dismissed reminder for ${reminder.name}`;
+      this.ui.showToast(message, 'info');
+      this.speak(message);
+    }
+    return record;
+  }
+
   updateSuggestions() {
     const suggestions = this.recommendationEngine.getSuggestions();
     this.ui.renderSuggestions(suggestions);
+    this.ui.renderReplenishmentReminders?.();
   }
 
   async copyList(format) {
