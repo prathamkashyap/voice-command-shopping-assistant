@@ -352,3 +352,71 @@ test('8-char pairing creates membership, blocks list enumeration, enforces rules
     { code: 'permission-denied' }
   );
 });
+
+test('purchase history syncs idempotently, allows paired members, and enforces schema rules', { skip, timeout: 25000 }, async t => {
+  const { owner, db, otherDb, signedOutDb } = await createReceiptSessions(t);
+  const { PairingManager } = await import('../public/js/pairing-manager.js');
+  const guestAuth = getAuth(otherDb.app);
+  const guestUid = guestAuth.currentUser.uid;
+
+  const hostSender = receiptSender(t, db, owner);
+  const event = {
+    id: crypto.randomUUID(),
+    itemId: 'item-milk',
+    productId: 1,
+    name: 'Milk',
+    category: 'Dairy',
+    quantity: 2,
+    unit: '1L',
+    unitPrice: 3.49,
+    estimatedTotal: 6.98,
+    timestamp: Date.now(),
+    basketId: crypto.randomUUID(),
+    status: 'purchased',
+    source: 'verified',
+    verified: true,
+    deleted: false
+  };
+
+  assert.equal(await hostSender.syncHistory([event], []), true);
+  const histDoc = firestore.doc(db, 'users', owner, 'history', event.id);
+  const saved = (await firestore.getDocFromServer(histDoc)).data();
+  assert.equal(saved.name, 'Milk');
+  assert.equal(saved.quantity, 2);
+  assert.equal(saved.status, 'purchased');
+
+  // Unpaired outsider and signed-out user are denied
+  await assert.rejects(firestore.getDocFromServer(firestore.doc(otherDb, histDoc.path)), { code: 'permission-denied' });
+  await assert.rejects(firestore.getDocFromServer(firestore.doc(signedOutDb, histDoc.path)), { code: 'permission-denied' });
+
+  // Pair guest device and verify shared history read/write + revert
+  const hostPairing = new PairingManager({ loadFirestore: async () => firestore });
+  const guestPairing = new PairingManager({ loadFirestore: async () => firestore });
+  const { code } = await hostPairing.createCode({ db, authUid: owner });
+  await guestPairing.claimCode({ db: otherDb, authUid: guestUid, code });
+
+  const guestSender = receiptSender(t, otherDb, owner);
+  assert.equal((await firestore.getDocFromServer(firestore.doc(otherDb, histDoc.path))).data().name, 'Milk');
+  assert.equal(await guestSender.syncHistory([], [event.id]), true);
+  assert.equal((await firestore.getDocFromServer(histDoc)).data().deleted, true);
+
+  // Reject malformed history writes (unexpected keys, negative quantity, invalid enums/types)
+  for (const invalidHistory of [
+    { name: 'Milk', quantity: -1, status: 'purchased', source: 'verified', verified: true, timestamp: Date.now(), updatedAt: firestore.serverTimestamp() },
+    { name: 'Milk', quantity: 1, status: 'purchased', source: 'verified', verified: true, timestamp: Date.now(), unexpectedField: true, updatedAt: firestore.serverTimestamp() },
+    { name: 'Milk', quantity: 1, status: 'unknown', source: 'verified', verified: true, timestamp: Date.now(), updatedAt: firestore.serverTimestamp() },
+    { name: 'Milk', quantity: 1, status: 'purchased', source: 'untrusted', verified: true, timestamp: Date.now(), updatedAt: firestore.serverTimestamp() },
+    { name: 'Milk', quantity: 1, status: 'purchased', source: 'verified', verified: 'yes', timestamp: Date.now(), updatedAt: firestore.serverTimestamp() },
+    { name: 'Milk', quantity: 1, status: 'purchased', source: 'verified', verified: true, timestamp: 0, updatedAt: firestore.serverTimestamp() },
+    { deleted: true, status: 'purchased', updatedAt: firestore.serverTimestamp() }
+  ]) {
+    await assert.rejects(
+      firestore.setDoc(firestore.doc(db, 'users', owner, 'history', crypto.randomUUID()), invalidHistory),
+      { code: 'permission-denied' }
+    );
+  }
+
+  // Revoke pairing and confirm guest access is removed
+  await hostPairing.revokeMember({ db, authUid: owner, memberUid: guestUid });
+  await assert.rejects(firestore.getDocFromServer(firestore.doc(otherDb, histDoc.path)), { code: 'permission-denied' });
+});

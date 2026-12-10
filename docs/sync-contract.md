@@ -55,3 +55,12 @@ The protocol follows [Firestore's transaction guarantees and restrictions](https
 Regression coverage is divided between `test/sync-receipts.test.js` (session retirement and projection behavior), `test/firebase-sync-integration.test.js` (real commits, lost responses, concurrent receipt reads, restored deletions, and owner/schema rules), and `e2e/sync-storage.spec.js` (real IndexedDB atomic acknowledgment and rollback). Run `npm run lint`, `npm test`, and `npm run test:local` before releasing this change. The last command uses only the local demo Firebase project.
 
 Verified on 26 November 2026: lint passed; `npm test` reported 156 passes and 5 expected emulator skips; `SHOPPING_FUNCTIONS_PORT=5501 PLAYWRIGHT_BROWSERS_PATH=/tmp/vcsa-browsers npm run test:local` passed all 13 Firebase emulator checks and all 10 Chromium checks. The alternate Functions port avoids an existing local service on port 5001. This verifies the local implementation, not a production deployment or the future revision/conflict protocol.
+
+## Purchase history synchronization (M2 Stage 1)
+
+Verified purchase completions (recorded when an item is checked off, and reverted if unchecked) are persisted alongside the account projection in `SyncOutbox` (`history` array on the account's `lists` record) and queued through the same `outbox` store with `syncReceipts/{operationId}` idempotency.
+
+- Firestore documents live at `users/{uid}/history/{historyId}` and store `id`, `itemId`, `productId`, `name`, `category`, `quantity`, `unit`, `unitPrice`, `estimatedTotal`, `timestamp`, `basketId`, `status`, `source`, `verified`, `deleted`, and `updatedAt`.
+- `firestore.rules` scopes `users/{userId}/history/{historyId}` to `isOwnerOrMember(userId)` so paired devices share purchase history while enforcing allowed keys, `updatedAt == request.time`, enum/type checks (`status`, `source`, `verified`, `timestamp`), and positive quantities on non-deleted records.
+- Legacy `voice_shopping_history` entries in `localStorage` are normalized with `source: 'legacy'` and `verified: false` so prior suggestion additions are not silently treated as verified purchases.
+- **Basket identity limitation:** `basketId` is generated per-device/per-session (`enterAccount` / `startNewBasket`), so concurrent completions on two paired devices receive distinct `basketId` values. Stage 3 co-occurrence intelligence should group co-purchased items using a time-windowed trip heuristic alongside `basketId` rather than relying solely on `basketId` equality.

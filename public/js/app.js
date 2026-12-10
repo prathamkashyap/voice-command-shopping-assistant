@@ -15,7 +15,7 @@ class App {
     this.syncManager = syncManager;
     this.shoppingList = new ShoppingList(this.syncManager);
     this.productCatalog = new ProductCatalog();
-    this.recommendationEngine = new RecommendationEngine(this.shoppingList, this.productCatalog);
+    this.recommendationEngine = new RecommendationEngine(this.shoppingList, this.productCatalog, { syncManager: this.syncManager });
     this.intentParser = new HybridIntentParser(this.productCatalog, {
       useMockLLM: this.runtimeMode !== 'cloud',
       llmEnabled: true,
@@ -102,7 +102,7 @@ class App {
     this.ui.setSyncStatus('connecting');
     try {
       await initializeFirebase(this.runtimeMode);
-      await this.syncManager.init(this.shoppingList);
+      await this.syncManager.init(this.shoppingList, this.recommendationEngine);
       if (!this.syncManager.isEnabled()) {
         this.ui.setSyncStatus(this.syncManager.syncStatus);
         return;
@@ -625,13 +625,11 @@ class App {
     const item = this.shoppingList.toggleCompleted(id);
     if (item) {
       if (item.completed) {
-        this._recordedCompletions ??= new Set();
-        if (!this._recordedCompletions.has(item.id)) {
-          this._recordedCompletions.add(item.id);
-          this.recommendationEngine.recordPurchase([item]);
-          this.updateSuggestions();
-        }
+        this.recommendationEngine.recordCompletion(item);
+      } else {
+        this.recommendationEngine.revertCompletion(item.id);
       }
+      this.updateSuggestions();
       this.ui.renderShoppingList();
     }
   }
@@ -703,6 +701,7 @@ class App {
     const removedIds = this.shoppingList.clearCompleted();
     if (removedIds.length === 0) return;
 
+    this.recommendationEngine.startNewBasket?.();
     this.ui.renderShoppingList();
     this.updateSuggestions();
     const message = `Cleared ${removedIds.length} completed item${removedIds.length === 1 ? '' : 's'}`;

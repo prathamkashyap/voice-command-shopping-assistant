@@ -9,6 +9,12 @@ const RETRYABLE_WRITE_ERRORS = new Set(['aborted', 'deadline-exceeded', 'unavail
 const FIREBASE_AUTH_URL = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 const FIREBASE_FIRESTORE_URL = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
+const ALLOWED_HISTORY_KEYS = [
+  'id', 'itemId', 'productId', 'name', 'category',
+  'quantity', 'unit', 'unitPrice', 'estimatedTotal',
+  'timestamp', 'basketId', 'status', 'source', 'verified', 'deleted'
+];
+
 async function importAuth() {
   return import(FIREBASE_AUTH_URL);
 }
@@ -79,6 +85,8 @@ export class SyncManager {
     this.remoteConfirmed = false;
     this.remoteItemIds = new Set();
     this.confirmedRemoteItems = new Map();
+    this.confirmedRemoteHistory = new Map();
+    this.recommendationEngine = null;
     this.session = null;
     this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
     this.syncStatusCallbacks = [];
@@ -93,9 +101,12 @@ export class SyncManager {
     this.outboxFailed = false;
   }
 
-  async init(shoppingList = null) {
+  async init(shoppingList = null, recommendationEngine = null) {
     if (shoppingList) {
       this.shoppingList = shoppingList;
+    }
+    if (recommendationEngine) {
+      this.recommendationEngine = recommendationEngine;
     }
 
     this.disconnect();
@@ -116,6 +127,7 @@ export class SyncManager {
       const { list, queue } = await this.outbox.readAccount(this.userId);
       if (session.signal.aborted) return false;
       this.shoppingList?.enterAccount(this.userId, list);
+      this.recommendationEngine?.enterAccount?.(this.userId, list?.history ?? []);
       this.offlineQueue = queue;
       this.enabled = true;
       this.handleRemoteChanges([]);
@@ -200,8 +212,10 @@ export class SyncManager {
     this.remoteConfirmed = false;
     this.remoteItemIds.clear();
     this.confirmedRemoteItems.clear();
+    this.confirmedRemoteHistory.clear();
     this.offlineQueue = [];
     this.pendingPersistence.clear();
+    this.recommendationEngine?.leaveAccount?.();
     if (this.shoppingList?.leaveAccount?.()) this.renderList();
     this._notifySyncStatus(this.isOnline ? 'local-only' : 'offline');
   }
@@ -233,7 +247,7 @@ export class SyncManager {
       code,
     });
     savePairedOwner(this.authUid, result.ownerId);
-    await this.init(this.shoppingList);
+    await this.init(this.shoppingList, this.recommendationEngine);
     return result;
   }
 
@@ -241,7 +255,7 @@ export class SyncManager {
     const authUid = this.authUid;
     const ownerId = this.userId;
     await this.pairingManager.unpair({ db: this.db, authUid, ownerId });
-    await this.init(this.shoppingList);
+    await this.init(this.shoppingList, this.recommendationEngine);
   }
 
   isEnabled() {
@@ -301,7 +315,54 @@ export class SyncManager {
     return true;
   }
 
-  async publishItems(localItems, deletedItemIds, operationId) {
+  async syncHistory(historyEvents = [], deletedHistoryIds = []) {
+    if (!this.enabled || !this.userId) return false;
+    if (!historyEvents.length && !deletedHistoryIds.length) return true;
+
+    const userId = this.userId;
+    const session = this.session;
+    const current = () => this.enabled && this.session === session && this.userId === userId;
+    const changes = [
+      ...historyEvents.map(event => ({ event })),
+      ...deletedHistoryIds.map(deletedId => ({ deletedId }))
+    ];
+    const groups = [];
+    for (let i = 0; i < changes.length; i += MAX_BATCH_SIZE) {
+      const chunk = changes.slice(i, i + MAX_BATCH_SIZE);
+      groups.push({
+        id: crypto.randomUUID(),
+        items: [],
+        deletedItemIds: [],
+        historyItems: structuredClone(chunk.flatMap(change => change.event ? [change.event] : [])),
+        deletedHistoryIds: chunk.flatMap(change => change.deletedId == null ? [] : [change.deletedId])
+      });
+    }
+
+    const listChange = this.recommendationEngine?.accountOwner === userId ? {} : undefined;
+    this.pendingPersistence.add(groups);
+    this._notifySyncStatus(this.isOnline ? 'syncing' : 'offline');
+    try {
+      const entries = await this.outbox.append(userId, groups, listChange);
+      if (!current()) return false;
+      for (const entry of entries) {
+        if (!this.offlineQueue.some(group => group.sequence === entry.sequence)) this.offlineQueue.push(entry);
+      }
+    } catch (error) {
+      if (current()) {
+        this.outboxFailed = true;
+        this._notifySyncStatus('storage-error');
+        console.warn('Could not store history changes for sync:', error.message);
+      }
+      return false;
+    } finally {
+      this.pendingPersistence.delete(groups);
+    }
+
+    if (this.isOnline) await this.flushOfflineQueue();
+    return true;
+  }
+
+  async publishItems(localItems = [], deletedItemIds = [], operationId, historyItems = [], deletedHistoryIds = []) {
     if (this.syncInProgress) return false;
     this.syncInProgress = true;
     const session = this.session;
@@ -309,6 +370,8 @@ export class SyncManager {
     const db = this.db;
     const current = () => this.enabled && this.session === session && this.userId === userId && this.db === db;
     this._notifySyncStatus('syncing');
+
+    const hasHistory = historyItems.length > 0 || deletedHistoryIds.length > 0;
 
     try {
       // Never mint a replacement ID during replay, including for malformed legacy records.
@@ -319,8 +382,9 @@ export class SyncManager {
       if (!current()) return false;
 
       const itemsRef = collection(db, 'users', userId, 'shoppingList');
+      const historyRef = hasHistory ? collection(db, 'users', userId, 'history') : null;
       const receiptRef = doc(collection(db, 'users', userId, 'syncReceipts'), operationId);
-      const replayedItems = await runTransaction(db, async transaction => {
+      const replayResult = await runTransaction(db, async transaction => {
         const requireCurrent = () => {
           if (!current()) throw new Error('Sync session closed');
         };
@@ -330,10 +394,17 @@ export class SyncManager {
         if (receipt.exists()) {
           // A replay changes no server state, so no new listener event is guaranteed.
           // Read the affected rows to replace the acknowledged optimistic overlay.
-          const ids = new Set([...localItems.map(item => item.id), ...deletedItemIds]);
-          const snapshots = await Promise.all([...ids].map(id => transaction.get(doc(itemsRef, id))));
+          const itemIds = new Set([...localItems.map(item => item.id), ...deletedItemIds]);
+          const itemSnapshots = await Promise.all([...itemIds].map(id => transaction.get(doc(itemsRef, id))));
+          let historySnapshots = [];
+          if (hasHistory) {
+            const histIds = new Set([...historyItems.map(event => event.id), ...deletedHistoryIds]);
+            historySnapshots = await Promise.all([...histIds].map(id => transaction.get(doc(historyRef, id))));
+          }
           requireCurrent();
-          return snapshots.map(remoteItem);
+          return hasHistory
+            ? { replayedItems: itemSnapshots.map(remoteItem), replayedHistory: historySnapshots.map(remoteItem) }
+            : { replayedItems: itemSnapshots.map(remoteItem) };
         }
 
         for (const item of localItems) {
@@ -350,6 +421,20 @@ export class SyncManager {
             deleted: true, updatedAt: serverTimestamp()
           }, { merge: true });
         }
+        if (hasHistory) {
+          for (const event of historyItems) {
+            const firestoreEvent = { updatedAt: serverTimestamp(), deleted: event.deleted === true };
+            for (const key of ALLOWED_HISTORY_KEYS) {
+              if (event[key] !== undefined) firestoreEvent[key] = event[key];
+            }
+            transaction.set(doc(historyRef, event.id), firestoreEvent);
+          }
+          for (const deletedHistId of deletedHistoryIds) {
+            transaction.set(doc(historyRef, deletedHistId), {
+              deleted: true, status: 'reverted', updatedAt: serverTimestamp()
+            }, { merge: true });
+          }
+        }
         transaction.set(receiptRef, { version: 1, committedAt: serverTimestamp() });
         return null;
       });
@@ -358,7 +443,8 @@ export class SyncManager {
         this.lastSyncTime = Date.now();
         this.saveSyncState();
       }
-      return { replayedItems };
+      if (replayResult) return replayResult;
+      return hasHistory ? { replayedItems: null, replayedHistory: null } : { replayedItems: null };
     } catch (error) {
       if (!current()) return false;
       console.warn('Firestore sync failed:', error.message);
@@ -377,7 +463,7 @@ export class SyncManager {
    * - Deleted items in remote are preserved in merge to prevent resurrection
    * - Local items not in remote are preserved (new local additions)
    */
-  mergeItems(localItems, remoteItems) {
+  mergeItems(localItems, remoteItems, { preserveSource = false } = {}) {
     function getReliableTime(item) {
       if (item._updatedAtMillis !== undefined && item._updatedAtMillis !== null) {
         return item._updatedAtMillis > 0 ? item._updatedAtMillis : null;
@@ -393,7 +479,7 @@ export class SyncManager {
 
     function cleanItem(item, source) {
       const { _updatedAtMillis, ...rest } = item;
-      return { ...rest, source };
+      return preserveSource ? { ...rest } : { ...rest, source };
     }
 
     const merged = new Map();
@@ -527,7 +613,7 @@ export class SyncManager {
       return this.listener.ready;
     }
     this.stopRealtimeListener();
-    const listener = { uid: this.userId, db: this.db, unsubscribe: null };
+    const listener = { uid: this.userId, db: this.db, unsubscribe: null, unsubscribeHistory: null };
     this.listener = listener;
     listener.ready = this.attachRealtimeListener(listener);
     return listener.ready;
@@ -571,6 +657,28 @@ export class SyncManager {
         return false;
       }
       listener.unsubscribe = unsubscribe;
+
+      if (this.recommendationEngine) {
+        const historyRef = collection(listener.db, 'users', listener.uid, 'history');
+        const unsubscribeHistory = onSnapshot(historyRef, { includeMetadataChanges: true }, snapshot => {
+          if (!current()) return;
+          const remoteHistory = [];
+          snapshot.forEach(doc => {
+            remoteHistory.push(remoteItem(doc));
+          });
+          const confirmed = !snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites;
+          if (confirmed) {
+            this.confirmedRemoteHistory = new Map(remoteHistory.map(event => [event.id, event]));
+          }
+          this.handleRemoteHistory(remoteHistory, confirmed);
+        }, onError);
+        if (!current()) {
+          unsubscribeHistory();
+          return false;
+        }
+        listener.unsubscribeHistory = unsubscribeHistory;
+      }
+
       this.listenerFailed = false;
       return true;
     } catch (error) {
@@ -584,6 +692,7 @@ export class SyncManager {
     this.listener = null;
     this.remoteConfirmed = false;
     listener?.unsubscribe?.();
+    listener?.unsubscribeHistory?.();
   }
 
   /**
@@ -592,10 +701,21 @@ export class SyncManager {
   mergeProjection(localItems, remoteItems, pending) {
     const items = new Map(this.mergeItems(localItems, remoteItems).map(item => [item.id, item]));
     for (const group of pending) {
-      for (const item of group.items) items.set(item.id, { ...item });
-      for (const id of group.deletedItemIds) items.delete(id);
+      for (const item of (group.items ?? [])) items.set(item.id, { ...item });
+      for (const id of (group.deletedItemIds ?? [])) items.delete(id);
     }
     return [...items.values()];
+  }
+
+  mergeHistoryProjection(localHistory, remoteHistory, pending) {
+    const history = new Map(
+      this.mergeItems(localHistory, remoteHistory, { preserveSource: true }).map(event => [event.id, event])
+    );
+    for (const group of pending) {
+      for (const event of (group.historyItems ?? [])) history.set(event.id, { ...event });
+      for (const id of (group.deletedHistoryIds ?? [])) history.delete(id);
+    }
+    return [...history.values()];
   }
 
   reconcileReplay(localItems, replayedItems, pending, current) {
@@ -609,6 +729,18 @@ export class SyncManager {
     }
     // Optimistic client clocks cannot defeat a confirmed replay result.
     return this.mergeProjection(localItems.filter(item => !affected.has(item.id)), confirmed, pending);
+  }
+
+  reconcileHistoryReplay(localHistory, replayedHistory, pending, current) {
+    const affected = new Set(replayedHistory.map(event => event.id));
+    const confirmed = replayedHistory.map(event => {
+      const latest = current() ? this.confirmedRemoteHistory.get(event.id) : null;
+      return latest && latest._updatedAtMillis > event._updatedAtMillis ? latest : event;
+    });
+    if (current()) {
+      confirmed.push(...[...this.confirmedRemoteHistory.values()].filter(event => !affected.has(event.id)));
+    }
+    return this.mergeHistoryProjection(localHistory.filter(event => !affected.has(event.id)), confirmed, pending);
   }
 
   renderList() {
@@ -637,6 +769,30 @@ export class SyncManager {
         this.outboxFailed = true;
         this._notifySyncStatus('storage-error');
         console.warn('Could not save the synced list on this device:', error.message);
+      }
+    }
+  }
+
+  async handleRemoteHistory(remoteHistory, confirmed = false) {
+    if (!this.enabled || !this.recommendationEngine) return;
+
+    const pending = [...this.offlineQueue, ...Array.from(this.pendingPersistence).flat()];
+    const merged = this.mergeHistoryProjection(this.recommendationEngine.history, remoteHistory, pending);
+    this.recommendationEngine.applyRemoteHistory(merged, { replace: true });
+    globalThis.window?.app?.updateSuggestions?.();
+
+    if (!confirmed || this.recommendationEngine.accountOwner !== this.userId) return;
+
+    const { userId, session } = this;
+    try {
+      await this.outbox.mergeRemote(userId, null, (history, persisted) =>
+        this.mergeHistoryProjection(history, remoteHistory, persisted)
+      );
+    } catch (error) {
+      if (this.enabled && this.userId === userId && this.session === session) {
+        this.outboxFailed = true;
+        this._notifySyncStatus('storage-error');
+        console.warn('Could not save synced history on this device:', error.message);
       }
     }
   }
@@ -725,16 +881,27 @@ export class SyncManager {
         if (!current()) return false;
         if (this.writeRetry && this.writeRetry.sequence !== group.sequence) this.clearWriteRetry();
         if (this.writeRetry?.stopped || this.writeRetry?.timer != null) return false;
-        const result = await this.publishItems(group.items, group.deletedItemIds, group.id);
+        const result = await this.publishItems(
+          group.items ?? [],
+          group.deletedItemIds ?? [],
+          group.id,
+          group.historyItems ?? [],
+          group.deletedHistoryIds ?? []
+        );
         if (!result) return false;
         if (result.error) {
           if (current()) this.scheduleWriteRetry(group, result.error, current);
           return false;
         }
         // The ID is unique within this database. Record an acknowledgment even if auth changed during the write.
-        const reconciliation = result.replayedItems ? {
+        const reconciliation = (result.replayedItems || result.replayedHistory) ? {
           owner: userId,
-          mergeItems: (items, remaining) => this.reconcileReplay(items, result.replayedItems, remaining, current)
+          mergeItems: result.replayedItems
+            ? (items, remaining) => this.reconcileReplay(items, result.replayedItems, remaining, current)
+            : null,
+          mergeHistory: result.replayedHistory
+            ? (history, remaining) => this.reconcileHistoryReplay(history, result.replayedHistory, remaining, current)
+            : null
         } : undefined;
         const account = await this.outbox.acknowledge(group.sequence, reconciliation);
         if (current()) {
@@ -744,9 +911,15 @@ export class SyncManager {
           this.offlineQueue = account?.queue ?? this.offlineQueue.filter(entry => entry.sequence !== group.sequence);
           if (account && this.shoppingList?.accountOwner === userId) {
             const remaining = [...this.offlineQueue, ...Array.from(this.pendingPersistence).flat()];
-            this.shoppingList.items = account.acknowledged
+            this.shoppingList.items = account.acknowledged && result.replayedItems
               ? this.reconcileReplay(account.list?.items ?? [], result.replayedItems, remaining, current)
               : this.mergeProjection(account.list?.items ?? [], [...this.confirmedRemoteItems.values()], remaining);
+            if (this.recommendationEngine?.accountOwner === userId) {
+              const nextHistory = account.acknowledged && result.replayedHistory
+                ? this.reconcileHistoryReplay(account.list?.history ?? [], result.replayedHistory, remaining, current)
+                : this.mergeHistoryProjection(account.list?.history ?? [], [...this.confirmedRemoteHistory.values()], remaining);
+              this.recommendationEngine.applyRemoteHistory(nextHistory, { replace: true });
+            }
             this.renderList();
           }
         }

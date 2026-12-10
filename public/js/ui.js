@@ -373,7 +373,6 @@ export class UI {
           completed: false
         };
         this.app.shoppingList.add(newItem);
-        this.app.recommendationEngine.recordPurchase([newItem]);
         this.renderShoppingList();
         this.renderSuggestions();
         this.showToast(`Added ${suggestion.product.name}`, 'success');
@@ -428,7 +427,6 @@ export class UI {
           completed: false
         };
         this.app.shoppingList.add(newItem);
-        this.app.recommendationEngine.recordPurchase([newItem]);
         this.renderShoppingList();
         this.app.updateSuggestions();
         this.hideSearchResults();
