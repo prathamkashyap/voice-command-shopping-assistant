@@ -55,6 +55,6 @@ describe('Phase 2 NLU, Department Inference & Recommendations', () => {
 
     const suggestions = engine.getSuggestions();
     assert.equal(suggestions.length, 1);
-    assert.equal(suggestions[0].reason, 'Bought recently — reorder?');
+    assert.equal(suggestions[0].reason, 'Purchased Apples once recently — reorder?');
   });
 });
