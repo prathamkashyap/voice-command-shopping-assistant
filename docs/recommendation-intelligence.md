@@ -151,3 +151,50 @@ Stage 6 adds deterministic, grounded side-by-side product comparisons via voice 
 
 - **`UI.renderComparison()` / `hideComparison()`:** Renders side-by-side cards with pack price, normalized unit price, factual savings percentage against the pricier item, and currency-reactive re-rendering when `setCurrency()` runs.
 - **Explicit actions:** `Add to list` (`App.addComparisonProduct()`) prevents duplicates and never records a purchase event; `Close` (`#closeComparison`) dismisses the panel.
+
+## 11. Multilingual & Hinglish Intelligence (M2 Stage 7)
+
+Stage 7 extends UI localization, recommendation templates, and meta-command handling across English (`en-US`), Hindi (`hi-IN`), Telugu (`te-IN`), and Tamil (`ta-IN`), plus Hinglish/Hindi voice and text inputs, while preserving byte-for-byte parser parity between `public/js/command-parser.js` and `functions/command-parser.mjs`.
+
+- **Localized recommendation & planner dictionary (`public/js/i18n.js`):** `TRANSLATIONS` and `formatMessage()` provide localized signal badges, recommendation reasons, budget fit notes, assistant briefings, and weekly plan labels across all four supported locales.
+- **Hinglish & Devanagari meta-command normalization (`App.handleMetaCommand`):** Normalizes Devanagari digits (`०–९`) and danda (`।`) before matching English, Hinglish, and Hindi meta-commands for undo (`wapas karo`, `अंडू`), list clearing (`poori list saaf karo`), reading the list (`meri list padho`, `सूची दिखाओ`), budget checks (`budget batao`, `कुल कितना है`), cheaper swaps (`paise kaise bachaye`), replenishment status (`kya khatam ho raha hai`), comparison queries (`X aur Y mein kaunsa sasta hai`, `X ke vikalp`), contextual briefings, and weekly plan actions.
+
+## 12. Context-Aware Shopping Assistant (M2 Stage 8)
+
+Stage 8 synthesizes replenishment urgency, purchase frequency, co-occurrence, budget fit, seasonal produce, deals, and smart substitutes into a single ranked, explainable recommendation feed without cloud APIs or LLM dependencies.
+
+### Multi-Signal Scoring & Candidate Pool (`RecommendationEngine._buildCandidatePool`, `getContextualRecommendations`)
+
+- **Signal aggregation:** Collects candidate products across budget swaps (prioritized when `near_limit` or `over_budget`), active replenishment reminders, co-occurrence companions (`getComplementaryItems`), frequent items (`getFrequentItems`), seasonal items, catalog deals, and substitutes.
+- **Safeguards:**
+  - Respects snoozed and dismissed replenishment reminders so suppressed items do not resurface through co-occurrence or history signals.
+  - Excludes items already on the shopping list (for `add` actions) and session-dismissed suggestions (`dismissSuggestion()`).
+  - Never treats unpriced products as free: unpriced candidates receive `budgetFit: 'unpriced'` and an explicit caveat rather than `fits`.
+- **Backward compatibility:** `getSuggestions()` retains its original signature and behavior; `getContextualRecommendations()` powers the multi-signal Studio feed.
+
+### Grounded Explanations, Briefings & Actions
+
+- **`explainRecommendation(query, { lang, currency })`:** Answers `"why did you recommend <item>?"` / `"<item> kyun suggest kiya?"` using the candidate's actual signal reasons and budget note, or clearly states when no strong signal exists.
+- **`getAssistantBriefing({ lang, currency })`:** Combines current list item count, estimated total, budget headroom/overspend, and top picks into `#assistantBriefing` and responds to `"what should I buy?"` / `"kya lena chahiye?"`.
+- **Explicit actions & session limitation:** Contextual cards display signal tags, reasons, and explicit `Add` / `Swap` / `Dismiss` buttons. `dismissSuggestion()` stores dismissals in an in-memory `Set` for the current session only (cleared on reload or `enterAccount()` / `leaveAccount()`).
+
+## 13. Weekly Shopping Plan & Approval Workflow (M2 Stage 9)
+
+Stage 9 adds deterministic 7-day shopping plan drafting, interactive editing, budget projection, and explicit user approval before modifying the shopping list.
+
+### Non-Mutating Draft Generation (`RecommendationEngine.generateWeeklyPlan`)
+
+- **Signal integration:** Combines overdue and due-soon replenishment predictions within `horizonDays = 7`, frequent staples (`purchasesInWindow >= 2`), co-occurrence companions anchored on the current list and selected staples, and contextual recommendations.
+- **Safeguards & persistence:**
+  - Respects snoozed/dismissed replenishment reminders, session-dismissed suggestions, and items already on the shopping list.
+  - Estimates quantities from historical average quantity per purchase occasion (`>= 1`), preserving fractional quantities where present.
+  - Captures a baseline snapshot of the list and budget cap (`_captureWeeklyPlanBaseline`) so subsequent list or budget edits flag `isStale: true` (`#weeklyPlanStaleNote`) and recalculate projected totals (`refreshWeeklyPlanDerivedTotals`).
+  - Separates `planEstimatedTotalUsd`, `existingListEstimatedTotalUsd`, and `projectedListTotalUsd`, and discloses `unpricedItemCount` / `unpricedItemNames` instead of treating unpriced items as `$0`.
+  - When a budget cap is active, pre-selects (`included: true`) candidates that fit within remaining headroom while keeping over-headroom items visible and unchecked for user review.
+- **Session-only limitation:** `weeklyPlan` is stored in memory for the active session and resets on reload or account transitions.
+
+### Editing, Swapping & Duplicate-Safe Approval (`updateWeeklyPlanItem`, `swapWeeklyPlanItem`, `approveWeeklyPlan`)
+
+- **Interactive edits (`#weeklyPlanSection`):** Users can toggle item inclusion, edit quantities (`>= 1`), swap items for unit-compatible cheaper alternatives (`_getWeeklyPlanSwaps`), remove items, refresh, or dismiss the draft.
+- **Explicit approval:** `approveWeeklyPlan()` adds only checked items, skips any item already added to the list in the meantime (`skippedItems`), preserves failed items in `remainingPlan` if any `shoppingList.add()` call fails, and calls `markReminderAdded()` for approved replenishment items.
+- **Voice/text meta-commands:** Supports English, Hinglish, and Hindi commands to generate (`"weekly shopping plan"`, `"hafte ka plan"`), approve (`"approve weekly plan"`, `"weekly plan approve karo"`), and dismiss (`"dismiss weekly plan"`, `"weekly plan hatao"`) the draft.

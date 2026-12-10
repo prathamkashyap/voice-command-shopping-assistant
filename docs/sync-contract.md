@@ -54,7 +54,7 @@ The protocol follows [Firestore's transaction guarantees and restrictions](https
 
 Regression coverage is divided between `test/sync-receipts.test.js` (session retirement and projection behavior), `test/firebase-sync-integration.test.js` (real commits, lost responses, concurrent receipt reads, restored deletions, and owner/schema rules), and `e2e/sync-storage.spec.js` (real IndexedDB atomic acknowledgment and rollback). Run `npm run lint`, `npm test`, and `npm run test:local` before releasing this change. The last command uses only the local demo Firebase project.
 
-Verified on 26 November 2026: lint passed; `npm test` reported 156 passes and 5 expected emulator skips; `SHOPPING_FUNCTIONS_PORT=5501 PLAYWRIGHT_BROWSERS_PATH=/tmp/vcsa-browsers npm run test:local` passed all 13 Firebase emulator checks and all 10 Chromium checks. The alternate Functions port avoids an existing local service on port 5001. This verifies the local implementation, not a production deployment or the future revision/conflict protocol.
+Verified on 10 December 2026 (`m2/stage-9-weekly-plan` at `d72cda8`): lint passed; `npm test` reported 225 passes and 7 expected emulator skips; `npm run test:local` passed all 15 Firebase emulator checks and all 16 Chromium Playwright E2E checks. This verifies the local implementation, not a production deployment or the future revision/conflict protocol.
 
 ## Purchase history synchronization (M2 Stage 1)
 
