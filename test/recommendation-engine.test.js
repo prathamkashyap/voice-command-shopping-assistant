@@ -708,7 +708,7 @@ describe('RecommendationEngine', () => {
     assert.ok(complementary[0].reason.includes('Bread'));
 
     const uiSource = await fs.readFile(new URL('../public/js/ui.js', import.meta.url), 'utf8');
-    assert.ok(uiSource.includes("complementary: 'Frequently bought together'"));
+    assert.ok(uiSource.includes("complementary: translate('signalCooccurrence', this.currentLanguage)"));
   });
 
   it('computes Stage 4 replenishment predictions across confidence tiers, >30-day intervals, and inconsistency', () => {

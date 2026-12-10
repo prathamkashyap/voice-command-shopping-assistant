@@ -1,4 +1,4 @@
-import { CURRENCIES, convertToUsd, convertFromUsd } from './i18n.js';
+import { CURRENCIES, convertToUsd, convertFromUsd, formatMoney, formatMessage, translate } from './i18n.js';
 
 const HISTORY_KEY = 'voice_shopping_history';
 const BASKET_KEY = 'voice_shopping_basket_id';
@@ -99,6 +99,7 @@ export class RecommendationEngine {
     this.history = this.loadHistory();
     this.reminderState = this.loadReminderState();
     this.budgetCap = this.loadBudgetCap();
+    this.dismissedSuggestions = new Set();
   }
 
   loadBasketId() {
@@ -309,6 +310,7 @@ export class RecommendationEngine {
     this.currentBasketId = makeId();
     this.reminderState = this.loadReminderState();
     this.budgetCap = this.loadBudgetCap();
+    this.dismissedSuggestions = new Set();
   }
 
   leaveAccount() {
@@ -318,6 +320,7 @@ export class RecommendationEngine {
     this.history = this.loadHistory();
     this.reminderState = this.loadReminderState();
     this.budgetCap = this.loadBudgetCap();
+    this.dismissedSuggestions = new Set();
     return true;
   }
 
@@ -2376,6 +2379,382 @@ export class RecommendationEngine {
       packComparison,
       unitComparison,
       summary
+    };
+  }
+
+  dismissSuggestion(productOrName) {
+    const rawName = typeof productOrName === 'string'
+      ? productOrName
+      : (productOrName?.product?.name || productOrName?.name || '');
+    const key = normalizeProductName(rawName);
+    if (!key) return false;
+    this.dismissedSuggestions.add(key);
+    return true;
+  }
+
+  clearDismissedSuggestions() {
+    this.dismissedSuggestions.clear();
+  }
+
+  _formatSignalLabel(signalType, lang = 'en-US') {
+    const keyMap = {
+      replenishment: 'signalReplenishment',
+      cooccurrence: 'signalCooccurrence',
+      history: 'signalHistory',
+      budget: 'signalBudget',
+      budget_swap: 'signalBudgetSwap',
+      seasonal: 'signalSeasonal',
+      deal: 'signalDeal',
+      substitute: 'signalSubstitute',
+    };
+    return translate(keyMap[signalType] || 'recommendedTitle', lang);
+  }
+
+  _buildCandidatePool({ now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS, budgetCapUsd = undefined, lang = 'en-US', currency = 'USD', includeDismissed = false } = {}) {
+    const currentItems = this.shoppingList?.getAll?.() || [];
+    const currentNames = new Set(currentItems.map(i => normalizeProductName(i.name)));
+    const effectiveCapUsd = budgetCapUsd !== undefined
+      ? (Number.isFinite(Number(budgetCapUsd)) && Number(budgetCapUsd) > 0 ? Number(budgetCapUsd) : null)
+      : this.getBudgetCapUsd();
+    const budgetSummary = this.getBudgetSummary({ budgetCapUsd: effectiveCapUsd });
+    const remainingBudgetUsd = effectiveCapUsd !== null
+      ? roundTo(effectiveCapUsd - budgetSummary.estimatedTotalUsd, 2)
+      : null;
+
+    const candidates = new Map();
+
+    const ensureCandidate = (product, actionType = 'add', extraKey = '') => {
+      if (!product?.name) return null;
+      const normName = normalizeProductName(product.name);
+      if (!normName) return null;
+      if (actionType === 'add' && currentNames.has(normName)) return null;
+      if (!includeDismissed && this.dismissedSuggestions.has(normName)) return null;
+
+      const candidateKey = `${actionType}:${normName}${extraKey ? `:${extraKey}` : ''}`;
+      if (!candidates.has(candidateKey)) {
+        candidates.set(candidateKey, {
+          candidateKey,
+          product,
+          actionType,
+          primaryType: null,
+          primaryScore: 0,
+          signals: [],
+          signalDetails: [],
+          metadata: {},
+          deal: typeof this.productCatalog?.getDeal === 'function' ? (this.productCatalog.getDeal(product) || null) : null,
+        });
+      }
+      return candidates.get(candidateKey);
+    };
+
+    const addSignal = (candidate, signalType, score, reasonText, meta = {}) => {
+      if (!candidate) return;
+      if (!candidate.signals.includes(signalType)) {
+        candidate.signals.push(signalType);
+        candidate.signalDetails.push({ type: signalType, label: this._formatSignalLabel(signalType, lang), score, reason: reasonText, ...meta });
+      }
+      if (score > candidate.primaryScore || !candidate.primaryType) {
+        candidate.primaryScore = score;
+        candidate.primaryType = signalType;
+      }
+      Object.assign(candidate.metadata, meta);
+    };
+
+    // 1. Budget Swaps (highest urgency when near/over budget, optional savings otherwise)
+    const swaps = this.getBudgetSwaps({ limit: 3 });
+    for (const swap of swaps) {
+      const candidate = ensureCandidate(swap.replacementProduct, 'swap', swap.currentItem.id || normalizeProductName(swap.currentItem.name));
+      if (!candidate) continue;
+      const baseScore = budgetSummary.status === 'over_budget'
+        ? 95
+        : budgetSummary.status === 'near_limit'
+          ? 82
+          : 45;
+      const score = baseScore + Math.min(15, Math.round(swap.savingsUsd * 5));
+      const reasonText = formatMessage('reasonBudgetSwap', {
+        current: swap.currentItem.name,
+        replacement: swap.replacementProduct.name,
+        savings: formatMoney(swap.savingsUsd, currency)
+      }, lang);
+      addSignal(candidate, 'budget_swap', score, reasonText, { swap });
+    }
+
+    // 2. Replenishment Urgency (respects snoozed and dismissed reminders)
+    const activeReminders = this.getReplenishmentReminders({
+      now,
+      limit: 10,
+      includeSnoozed: false,
+      includeDismissed: false,
+      excludeCurrentList: true
+    });
+    const suppressedReminderKeys = new Set(
+      this.getReplenishmentReminders({
+        now,
+        limit: 50,
+        includeSnoozed: true,
+        includeDismissed: true,
+        excludeCurrentList: true
+      })
+        .filter(r => r.reminderStatus === 'snoozed' || r.reminderStatus === 'dismissed')
+        .map(r => r.productKey)
+    );
+
+    for (const rem of activeReminders) {
+      const product = (rem.productId != null && this.productCatalog?.getById?.(rem.productId)) ||
+        this.productCatalog?.findBestMatch?.(rem.name);
+      if (!product) continue;
+      const candidate = ensureCandidate(product, 'add');
+      if (!candidate) continue;
+      const interval = Math.max(1, Math.round(rem.medianIntervalDays || 7));
+      const isOverdue = rem.dueStatus === 'overdue';
+      const score = isOverdue
+        ? 85 + Math.min(15, Math.round((rem.daysOverdue || 0) * 2))
+        : 70 + Math.min(10, Math.round((3 - Math.max(0, rem.daysUntilDue || 0)) * 3));
+      const reasonText = isOverdue
+        ? formatMessage('reasonOverdue', { name: product.name, days: Math.max(1, Math.round(rem.daysOverdue || 1)), interval }, lang)
+        : formatMessage('reasonDueSoon', { name: product.name, interval }, lang);
+      addSignal(candidate, 'replenishment', score, reasonText, {
+        dueStatus: rem.dueStatus,
+        daysOverdue: rem.daysOverdue,
+        daysUntilDue: rem.daysUntilDue,
+        medianIntervalDays: rem.medianIntervalDays,
+        confidence: rem.confidence
+      });
+    }
+
+    // 3. Co-occurrence with current list items
+    const complementary = this.getComplementaryItems({
+      anchorItems: currentItems,
+      excludeCurrentList: true,
+      limit: 6,
+      now
+    });
+    for (const comp of complementary) {
+      if (suppressedReminderKeys.has(comp.productKey)) continue;
+      const product = (comp.productId != null && this.productCatalog?.getById?.(comp.productId)) ||
+        this.productCatalog?.findBestMatch?.(comp.name);
+      if (!product) continue;
+      const candidate = ensureCandidate(product, 'add');
+      if (!candidate) continue;
+      const score = Math.min(75, Math.round((comp.confidence || 0.35) * 45 + Math.min(comp.lift || 1.2, 3) * 10));
+      const reasonText = formatMessage('reasonCooccurrence', {
+        anchor: comp.anchorName,
+        pct: Math.round((comp.confidence || 0) * 100)
+      }, lang);
+      addSignal(candidate, 'cooccurrence', score, reasonText, {
+        anchorName: comp.anchorName,
+        confidence: comp.confidence,
+        lift: comp.lift,
+        pairTrips: comp.pairTrips
+      });
+    }
+
+    // 4. Purchase History (Frequency & Recency)
+    const frequent = this.getFrequentItems({
+      includeLegacy: false,
+      windowDays,
+      limit: 8,
+      excludeCurrentList: true,
+      now
+    });
+    for (const freq of frequent) {
+      if (suppressedReminderKeys.has(freq.productKey)) continue;
+      const product = (freq.productId != null && this.productCatalog?.getById?.(freq.productId)) ||
+        this.productCatalog?.findBestMatch?.(freq.name);
+      if (!product) continue;
+      const candidate = ensureCandidate(product, 'add');
+      if (!candidate) continue;
+      const score = Math.round((freq.recencyScore || 20) * 0.65);
+      let reasonText;
+      if (freq.purchaseOccasions <= 1) {
+        reasonText = formatMessage('reasonHistoryOnce', { name: product.name }, lang);
+      } else if (freq.purchasesInWindow >= 2) {
+        reasonText = formatMessage('reasonHistoryWindow', { count: freq.purchasesInWindow, window: windowDays }, lang);
+      } else if (freq.medianIntervalDays !== null) {
+        reasonText = formatMessage('reasonHistoryInterval', { interval: Math.max(1, Math.round(freq.medianIntervalDays)) }, lang);
+      } else {
+        reasonText = formatMessage('reasonHistoryOnce', { name: product.name }, lang);
+      }
+      addSignal(candidate, 'history', score, reasonText, {
+        purchasesInWindow: freq.purchasesInWindow,
+        recencyScore: freq.recencyScore,
+        medianIntervalDays: freq.medianIntervalDays
+      });
+    }
+
+    // 5. Seasonal & Deals
+    const month = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now()).getMonth() + 1;
+    const seasonalProducts = typeof this.productCatalog?.getSeasonal === 'function'
+      ? (this.productCatalog.getSeasonal(month) || [])
+      : [];
+    for (const product of seasonalProducts.slice(0, 3)) {
+      const candidate = ensureCandidate(product, 'add');
+      if (!candidate) continue;
+      addSignal(candidate, 'seasonal', 32, formatMessage('reasonSeasonal', { name: product.name }, lang), { month });
+    }
+
+    // 6. Smart Substitutes for current list items
+    for (const item of currentItems) {
+      const subs = typeof this.productCatalog?.getSubstitutes === 'function'
+        ? (this.productCatalog.getSubstitutes(item.name) || [])
+        : [];
+      for (const sub of subs.slice(0, 1)) {
+        const candidate = ensureCandidate(sub, 'add');
+        if (!candidate) continue;
+        addSignal(candidate, 'substitute', 28, formatMessage('reasonSubstitute', { anchor: item.name }, lang), { anchorName: item.name });
+        break;
+      }
+    }
+
+    // 7. Score, annotate budgetFit (never treating unpriced as free), and apply deal boosts
+    const fitRank = { fits: 0, unpriced: 1, exceeds: 2 };
+    const scored = [];
+    for (const candidate of candidates.values()) {
+      const price = typeof candidate.product?.price === 'number' && Number.isFinite(candidate.product.price) && candidate.product.price > 0
+        ? candidate.product.price
+        : null;
+
+      if (candidate.deal && candidate.actionType === 'add') {
+        addSignal(candidate, 'deal', 24, formatMessage('reasonDeal', { badge: candidate.deal.badge, name: candidate.product.name }, lang), { deal: candidate.deal });
+      }
+
+      let budgetFit = 'unpriced';
+      let budgetNote = '';
+      let budgetDelta = 0;
+
+      if (candidate.actionType === 'swap' && candidate.metadata.swap) {
+        budgetFit = 'fits';
+        budgetNote = formatMessage('reasonBudgetSwap', {
+          current: candidate.metadata.swap.currentItem.name,
+          replacement: candidate.metadata.swap.replacementProduct.name,
+          savings: formatMoney(candidate.metadata.swap.savingsUsd, currency)
+        }, lang);
+      } else if (effectiveCapUsd !== null && remainingBudgetUsd !== null) {
+        if (price === null) {
+          budgetFit = 'unpriced';
+          budgetNote = translate('budgetUnpriced', lang);
+        } else if (remainingBudgetUsd >= price) {
+          budgetFit = 'fits';
+          budgetNote = formatMessage('budgetFits', { remaining: formatMoney(roundTo(remainingBudgetUsd - price, 2), currency) }, lang);
+          budgetDelta = 12;
+        } else {
+          budgetFit = 'exceeds';
+          budgetNote = formatMessage('budgetExceeds', { excess: formatMoney(roundTo(price - remainingBudgetUsd, 2), currency) }, lang);
+          budgetDelta = -25;
+        }
+      }
+
+      const multiSignalBonus = Math.max(0, candidate.signals.length - 1) * 8;
+      const dealBonus = candidate.deal ? 8 : 0;
+      const totalScore = Math.max(0, candidate.primaryScore + multiSignalBonus + dealBonus + budgetDelta);
+
+      const orderedDetails = [...candidate.signalDetails].sort((a, b) => b.score - a.score);
+      const primaryReason = orderedDetails[0]?.reason || '';
+      const secondaryReasons = orderedDetails.slice(1).map(d => d.reason);
+
+      scored.push({
+        type: candidate.primaryType === 'budget_swap' ? 'budget_swap' : candidate.primaryType,
+        actionType: candidate.actionType,
+        product: candidate.product,
+        score: totalScore,
+        signals: candidate.signals,
+        signalLabels: candidate.signals.map(s => this._formatSignalLabel(s, lang)),
+        signalDetails: orderedDetails,
+        reason: primaryReason,
+        reasons: orderedDetails.map(d => d.reason),
+        secondaryReasons,
+        budgetFit: effectiveCapUsd !== null || candidate.actionType === 'swap' ? budgetFit : null,
+        budgetNote: budgetNote || null,
+        metadata: candidate.metadata,
+      });
+    }
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (effectiveCapUsd !== null) {
+        const fitDiff = (fitRank[a.budgetFit] ?? 1) - (fitRank[b.budgetFit] ?? 1);
+        if (fitDiff !== 0) return fitDiff;
+      }
+      if (b.signals.length !== a.signals.length) return b.signals.length - a.signals.length;
+      return a.product.name.localeCompare(b.product.name);
+    });
+
+    return { scored, budgetSummary, effectiveCapUsd, remainingBudgetUsd };
+  }
+
+  getContextualRecommendations({ now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS, budgetCapUsd = undefined, lang = 'en-US', currency = 'USD', limit = 4 } = {}) {
+    const { scored } = this._buildCandidatePool({ now, windowDays, budgetCapUsd, lang, currency, includeDismissed: false });
+    return scored.slice(0, Math.max(0, limit));
+  }
+
+  explainRecommendation(productNameOrQuery, { now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS, budgetCapUsd = undefined, lang = 'en-US', currency = 'USD' } = {}) {
+    const query = normalizeProductName(productNameOrQuery);
+    if (!query) {
+      return { found: false, message: formatMessage('explainNotFound', { name: '' }, lang) };
+    }
+    const { scored } = this._buildCandidatePool({ now, windowDays, budgetCapUsd, lang, currency, includeDismissed: true });
+    const matchedProduct = this.productCatalog?.findBestMatch?.(productNameOrQuery);
+    const targetName = matchedProduct?.name || String(productNameOrQuery).trim();
+    const targetNorm = normalizeProductName(targetName);
+
+    const rec = scored.find(r => normalizeProductName(r.product.name) === targetNorm) ||
+      scored.find(r => normalizeProductName(r.product.name).includes(query) || query.includes(normalizeProductName(r.product.name)));
+
+    if (!rec) {
+      return {
+        found: false,
+        productName: targetName,
+        message: formatMessage('explainNotFound', { name: targetName }, lang)
+      };
+    }
+
+    const allReasons = [...rec.reasons];
+    if (rec.budgetNote && rec.actionType !== 'swap') {
+      allReasons.push(rec.budgetNote);
+    }
+    return {
+      found: true,
+      recommendation: rec,
+      productName: rec.product.name,
+      signals: rec.signals,
+      reasons: allReasons,
+      message: formatMessage('explainPrefix', { name: rec.product.name, reasons: allReasons.join(' ') }, lang)
+    };
+  }
+
+  getAssistantBriefing({ now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS, budgetCapUsd = undefined, lang = 'en-US', currency = 'USD', limit = 4 } = {}) {
+    const { scored, budgetSummary } = this._buildCandidatePool({ now, windowDays, budgetCapUsd, lang, currency, includeDismissed: false });
+    const recommendations = scored.slice(0, Math.max(0, limit));
+    const parts = [];
+
+    if (budgetSummary.totalItemCount === 0) {
+      parts.push(translate('briefingEmptyList', lang));
+    } else {
+      parts.push(formatMessage('briefingListStatus', {
+        count: budgetSummary.totalItemCount,
+        total: formatMoney(budgetSummary.estimatedTotalUsd, currency)
+      }, lang));
+    }
+
+    if (budgetSummary.status === 'over_budget') {
+      parts.push(formatMessage('briefingOverBudget', { amount: formatMoney(budgetSummary.overspendUsd, currency) }, lang));
+    } else if (budgetSummary.status === 'near_limit' || budgetSummary.status === 'under_budget') {
+      parts.push(formatMessage('briefingRemainingBudget', { amount: formatMoney(budgetSummary.headroomUsd, currency) }, lang));
+    } else {
+      parts.push(translate('briefingNoCap', lang));
+    }
+
+    if (recommendations.length > 0) {
+      const picks = recommendations.slice(0, 3).map(r => r.product.name).join(', ');
+      parts.push(formatMessage('briefingTopPicks', { picks }, lang));
+    } else {
+      parts.push(translate('briefingNoRecommendations', lang));
+    }
+
+    return {
+      summaryText: parts.join(' '),
+      budgetSummary,
+      recommendations
     };
   }
 }

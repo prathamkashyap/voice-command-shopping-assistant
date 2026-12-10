@@ -2452,3 +2452,50 @@ body {
   display: flex;
   justify-content: flex-end;
 }
+
+/* ============ Stage 8 Context-Aware Assistant ============ */
+
+.assistant-briefing {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-light);
+  border-left: 3px solid var(--primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.suggestion-signals {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.suggestion-badge--replenishment {
+  background: var(--error-light);
+  color: var(--error);
+}
+
+.suggestion-badge--cooccurrence {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.suggestion-badge--budget_swap,
+.suggestion-badge--deal {
+  background: var(--success-light);
+  color: var(--success);
+}
+
+.suggestion-badge--seasonal {
+  background: var(--warning-light);
+  color: var(--warning);
+}
+
+.suggestion-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

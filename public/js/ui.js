@@ -445,49 +445,86 @@ export class UI {
     }
   }
 
-  renderSuggestions(suggestions = this.app.recommendationEngine.getSuggestions()) {
+  renderSuggestions(suggestions = null) {
     if (!this.suggestionsSectionEl || !this.suggestionsListEl) return;
-    
-    if (suggestions.length === 0) {
+
+    const briefingEl = document.getElementById('assistantBriefing');
+    const briefing = this.app.recommendationEngine?.getAssistantBriefing?.({
+      lang: this.currentLanguage,
+      currency: this.currentCurrency
+    });
+    const items = Array.isArray(suggestions)
+      ? suggestions
+      : (briefing?.recommendations || this.app.recommendationEngine.getSuggestions());
+
+    if (items.length === 0) {
       this.suggestionsSectionEl.hidden = true;
+      if (briefingEl) {
+        briefingEl.hidden = true;
+        briefingEl.textContent = '';
+      }
       return;
     }
 
     this.suggestionsSectionEl.hidden = false;
+    if (briefingEl) {
+      if (briefing?.summaryText) {
+        briefingEl.hidden = false;
+        briefingEl.textContent = briefing.summaryText;
+      } else {
+        briefingEl.hidden = true;
+        briefingEl.textContent = '';
+      }
+    }
     this.suggestionsListEl.innerHTML = '';
 
-    for (const suggestion of suggestions) {
+    for (const suggestion of items) {
       const div = document.createElement('div');
       div.className = `suggestion-item suggestion-item--${suggestion.type}`;
-      
+
       const typeLabels = {
-        history: 'Based on history',
-        complementary: 'Frequently bought together',
-        seasonal: 'Seasonal highlight',
-        substitute: 'Smart substitute',
-        budget_swap: 'Budget swap'
+        history: translate('signalHistory', this.currentLanguage),
+        complementary: translate('signalCooccurrence', this.currentLanguage),
+        seasonal: translate('signalSeasonal', this.currentLanguage),
+        substitute: translate('signalSubstitute', this.currentLanguage),
+        budget_swap: translate('signalBudgetSwap', this.currentLanguage),
+        replenishment: translate('signalReplenishment', this.currentLanguage),
+        deal: translate('signalDeal', this.currentLanguage),
       };
       const isSwap = suggestion.type === 'budget_swap' && suggestion.metadata?.swap;
+      const signalTags = Array.isArray(suggestion.signalLabels) && suggestion.signalLabels.length > 0
+        ? suggestion.signalLabels.map((label, idx) => {
+            const sigType = suggestion.signals?.[idx] || suggestion.type;
+            return `<span class="suggestion-badge suggestion-badge--${this.escapeHtml(sigType)}">${this.escapeHtml(label)}</span>`;
+          }).join('')
+        : `<span class="suggestion-badge">${this.escapeHtml(typeLabels[suggestion.type] || 'Suggestion')}</span>`;
+
       const budgetNoteHtml = suggestion.budgetNote
         ? `<span class="suggestion-budget-note suggestion-budget-note--${this.escapeHtml(suggestion.budgetFit || 'fits')}">${this.escapeHtml(suggestion.budgetNote)}</span>`
         : '';
+
+      const actionLabel = translate(isSwap ? 'swapBtn' : 'addBtn', this.currentLanguage);
+      const dismissLabel = translate('dismissBtn', this.currentLanguage);
 
       div.innerHTML = `
         <div class="suggestion-info">
           <div class="suggestion-name">${this.escapeHtml(suggestion.product.name)}</div>
           <div class="suggestion-meta">
-            <span class="suggestion-badge">${typeLabels[suggestion.type] || 'Suggestion'}</span>
+            <span class="suggestion-signals">${signalTags}</span>
             <span class="suggestion-reason">${this.escapeHtml(suggestion.reason)}</span>
             ${budgetNoteHtml}
           </div>
         </div>
         <div class="suggestion-side">
           <span class="suggestion-price">${this.escapeHtml(this.formatPrice(suggestion.product.price))}</span>
-          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(translate(isSwap ? 'swapBtn' : 'addBtn', this.currentLanguage))}</span></button>
+          <div class="suggestion-actions">
+            <button type="button" class="btn btn-primary btn-sm suggestion-action-btn">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(actionLabel)}</span></button>
+            <button type="button" class="btn btn-ghost btn-sm suggestion-dismiss-btn" aria-label="${this.escapeHtml(dismissLabel)}: ${this.escapeHtml(suggestion.product.name)}">${this.escapeHtml(dismissLabel)}</button>
+          </div>
         </div>
       `;
 
-      div.querySelector('button').addEventListener('click', () => {
+      div.querySelector('.suggestion-action-btn')?.addEventListener('click', () => {
         if (isSwap) {
           this.app.applyBudgetSwap?.(suggestion.metadata.swap);
           return;
@@ -507,6 +544,10 @@ export class UI {
         this.renderBudgetInsights();
         this.showToast(`Added ${suggestion.product.name}`, 'success');
         this.app.speak(`Added ${suggestion.product.name}`);
+      });
+
+      div.querySelector('.suggestion-dismiss-btn')?.addEventListener('click', () => {
+        this.app.dismissSuggestionItem?.(suggestion);
       });
 
       this.suggestionsListEl.appendChild(div);

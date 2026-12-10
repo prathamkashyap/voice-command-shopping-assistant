@@ -6,7 +6,7 @@ import { RecommendationEngine } from './recommendation-engine.js';
 import { UI } from './ui.js';
 import { syncManager } from './sync-manager.js';
 import { getRuntimeMode, initializeFirebase } from './firebase-bootstrap.js';
-import { refreshDailyExchangeRates } from './i18n.js';
+import { formatMessage, refreshDailyExchangeRates } from './i18n.js';
 
 class App {
   constructor() {
@@ -574,6 +574,29 @@ class App {
       return true;
     }
 
+    const whyMatch = command.match(/^(?:why\s+(?:did\s+you\s+)?(?:recommend|suggest)|explain\s+(?:why\s+)?(?:you\s+recommended\s+)?|why\s+is\s+|why\s+)(.+?)(?:\s+(?:recommended|suggested))?[?!.]*$/) ||
+      command.match(/^(.+?)\s+(?:kyun\s+(?:suggest|recommend)\s+kiya|kyun\s+bata(?:ya|rahe\s+ho)|kyun|क्यों)(?:\s+है)?[?!.]*$/);
+    if (whyMatch) {
+      const target = whyMatch[1].trim();
+      if (target && !/^(?:is|are|the|this|that|it|my|not)$/.test(target)) {
+        const lang = this.ui?.currentLanguage || document.getElementById('language')?.value || 'en-US';
+        const currency = this.ui?.currentCurrency || 'USD';
+        const explanation = this.recommendationEngine.explainRecommendation(target, { lang, currency });
+        say(explanation.message, explanation.found ? 'info' : 'warning');
+        return true;
+      }
+    }
+
+    if (/(?:what\s+should\s+i\s+buy|what\s+do\s+i\s+need|any\s+suggestions|smart\s+suggestions|contextual\s+recommendations?|shopping\s+briefing|recommend\s+something|give\s+me\s+suggestions|kya\s+lena\s+chahiye|kya\s+kharidu|kya\s+kharidna\s+hai|aur\s+kya\s+chahiye|sujhav\s+do)/.test(command) ||
+        /^(?:क्या\s+लेना\s+चाहिए|क्या\s+खरीदूं|सुझाव\s+दो)(?:$|\s)/.test(command)) {
+      const lang = this.ui?.currentLanguage || document.getElementById('language')?.value || 'en-US';
+      const currency = this.ui?.currentCurrency || 'USD';
+      const briefing = this.recommendationEngine.getAssistantBriefing({ lang, currency });
+      this.ui.renderSuggestions?.(briefing.recommendations);
+      say(briefing.summaryText, 'info');
+      return true;
+    }
+
     const comparisonQueries = this._parseComparisonCommand(text);
     if (comparisonQueries) {
       const comparison = this.recommendationEngine.compareProducts(comparisonQueries);
@@ -953,8 +976,23 @@ class App {
     this.ui.hideComparison?.();
   }
 
+  dismissSuggestionItem(suggestion) {
+    if (!suggestion) return false;
+    const name = suggestion.product?.name || suggestion.name || '';
+    const ok = this.recommendationEngine.dismissSuggestion?.(suggestion);
+    if (!ok) return false;
+    this.updateSuggestions();
+    const lang = this.ui?.currentLanguage || 'en-US';
+    this.ui.showToast(formatMessage('dismissedSuggestionToast', { name }, lang), 'info');
+    return true;
+  }
+
   updateSuggestions() {
-    const suggestions = this.recommendationEngine.getSuggestions();
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const suggestions = typeof this.recommendationEngine.getContextualRecommendations === 'function'
+      ? this.recommendationEngine.getContextualRecommendations({ lang, currency })
+      : this.recommendationEngine.getSuggestions();
     this.ui.renderSuggestions(suggestions);
     this.ui.renderReplenishmentReminders?.();
     this.ui.renderBudgetInsights?.();
@@ -1037,8 +1075,10 @@ class App {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  window.app = new App();
-});
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => {
+    window.app = new App();
+  });
+}
 
 export { App };
