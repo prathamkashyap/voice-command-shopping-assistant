@@ -71,9 +71,36 @@ service cloud.firestore {
         );
     }
 
-    // Users can only access their own history
+    // Owner and paired members can access their shared purchase history.
     match /users/{userId}/history/{historyId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read: if isOwnerOrMember(userId);
+      allow create, update: if isOwnerOrMember(userId)
+        && request.resource.data.keys().hasOnly([
+          'id', 'itemId', 'productId', 'name', 'category',
+          'quantity', 'unit', 'unitPrice', 'estimatedTotal',
+          'timestamp', 'basketId', 'status', 'source', 'verified',
+          'deleted', 'updatedAt'
+        ])
+        && request.resource.data.updatedAt == request.time
+        && (
+          (
+            request.resource.data.deleted == true
+            && (!('status' in request.resource.data) || request.resource.data.status == 'reverted')
+          ) ||
+          (
+            request.resource.data.name is string
+            && request.resource.data.name.size() > 0
+            && request.resource.data.name.size() <= 200
+            && request.resource.data.quantity is number
+            && request.resource.data.quantity > 0
+            && request.resource.data.status in ['purchased', 'reverted', 'legacy']
+            && request.resource.data.source in ['verified', 'legacy']
+            && request.resource.data.verified is bool
+            && request.resource.data.timestamp is int
+            && request.resource.data.timestamp > 0
+          )
+        );
+      allow delete: if isOwnerOrMember(userId);
     }
   }
 }

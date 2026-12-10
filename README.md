@@ -9,16 +9,21 @@ Live Demo: https://voice-shopping-assistant-app.web.app
 ## Features
 
 - **Voice & Text Studio:** Add, modify, remove, and search items using natural speech or typing, including mixed multi-item commands (e.g., `"add 2 bottles of milk and 3 apples"`).
-- **Phonetic & Hinglish NLU:** Client-side acoustic corrections (`hotels → bottles`, `pockets → packets`), Hinglish verbs/grocery vocabulary (`doodh`, `atta`, `chawal`, `jodo`, `hatao`), and `₹`/USD price filters (`"find apples under ₹50"`).
+- **Phonetic & Multilingual/Hinglish NLU:** Client-side acoustic corrections (`hotels → bottles`, `pockets → packets`), Hinglish/Hindi verbs and grocery vocabulary (`doodh`, `atta`, `chawal`, `jodo`, `hatao`), Devanagari numeral normalization, and `₹`/USD price filters (`"find apples under ₹50"`).
 - **Hands-Free Voice Mode & iOS Fallback:** Continuous listening with silence timeout, TTS pause/resume coordination, and automatic soft-restart fallback on iOS Safari where WebKit restricts continuous `SpeechRecognition`.
 - **Offline-First Sync & 8-Char Pairing:** Durable per-account IndexedDB outbox (`SyncOutbox`), idempotent Firestore `syncReceipts`, bounded retry backoff, and an 8-character Web Crypto cross-device pairing code (`PairingManager`) to share a list between phone and laptop without accounts. Use **Device list** (`?mode=local`) for purely local storage.
 - **4-Page Cobalt Workspace:**
-  - **Shopping Studio:** Voice/text input, quick demo grid, categorized list, inline quantity steppers, and live budget cap tracker.
+  - **Shopping Studio:** Voice/text input, quick demo grid, categorized list, inline quantity steppers, live budget cap tracker, replenishment reminders, contextual assistant briefing & recommendations, product comparison panel, and weekly shopping plan draft & approval workflow.
   - **Catalog & Deals:** Live basket summary bar, on-the-spot `− / qty / +` steppers, curated deals with `% OFF` badges, and organic/deals filters.
-  - **Budget & Insights:** KPI cards and category spend breakdown.
+  - **Budget & Insights:** KPI cards, remaining/completed spend split, unpriced-item disclosures, cheaper comparable swaps, and unit-scaled category spend breakdown.
   - **AI & Architecture:** Interactive NLU command tester (phonetic/Hinglish normalization + live AST output) and pipeline overview.
-- **Full EN/HI/TE/TA i18n & Live Daily FX Rates:** Instant UI translation across English, Hindi, Telugu, and Tamil, plus USD, INR (`₹`), EUR, GBP, and JPY conversion with daily `open.er-api.com` rate caching and unit-aware pricing (`g ↔ kg`, `ml ↔ L`, `pcs ↔ dozen`).
-- **Smart Recommendations:** Completion-based purchase history (`"You buy this often"` / `"Bought recently — reorder?"`), Indian seasonal produce, and dietary-safe substitutes.
+- **Full EN/HI/TE/TA i18n & Live Daily FX Rates:** Instant UI translation across English (`en-US`), Hindi (`hi-IN`), Telugu (`te-IN`), and Tamil (`ta-IN`), plus USD, INR (`₹`), EUR, GBP, and JPY conversion with daily `open.er-api.com` rate caching and unit-aware pricing (`g ↔ kg`, `ml ↔ L`, `pcs ↔ dozen`).
+- **Context-Aware Shopping Intelligence & Weekly Planning:**
+  - **Purchase History & Co-occurrence:** Completion-based verified purchase tracking, median inter-purchase intervals, confidence scoring, and shopping-trip co-occurrence (`getComplementaryItems`).
+  - **Replenishment Reminders:** Proactive overdue and due-soon reminders with explicit `Add to list`, `Snooze` (1–90 days), and `Dismiss` controls plus English/Hinglish voice meta-commands.
+  - **Budget-Aware Swaps & Comparisons:** Canonical USD budget cap tracking across currencies, unit-normalized cheaper comparable swaps with Undo, and natural-language side-by-side product comparisons (`"compare X and Y"`, `"X vs Y"`).
+  - **Contextual Assistant Briefing:** Multi-signal recommendations (`Restock`, `Bought together`, `Habit`, `Budget swap`, `In season`, `Deal`, `Alternative`), grounded multilingual explanations (`"why did you recommend milk?"`), and a concise shopping-list + budget briefing (`"what should I buy?"`).
+  - **Weekly Shopping Plan & Approval Workflow:** Deterministic 7-day draft combining replenishment, frequent staples, co-occurrence, and contextual signals with quantity editing, item toggling, swaps, budget projection, and explicit approval (`Approve Selected`) before mutating the shopping list.
 - **Accessible & Installable PWA:** Modal focus trapping and restoration, polite live-region announcements, keyboard shortcuts (`/`, `V`, `Esc`), network-first Service Worker shell updates with offline cache fallback, and text/Markdown/CSV export.
 
 ---
@@ -120,8 +125,10 @@ node scripts/update-precache.mjs
 ## Known Limitations
 
 - **Field-level conflict UI:** Firestore `syncReceipts` prevent duplicate replays and lost acknowledgments, while concurrent multi-device edits use item-level Last-Write-Wins (true field-level merge UI is future work).
+- **Session-only assistant state:** Contextual suggestion dismissals (`dismissSuggestion()`) and weekly shopping plan drafts (`weeklyPlan`) are intentionally session-only and reset on page reload or account transitions.
+- **Device-local reminder & budget-cap state:** Replenishment reminder snoozes/dismissals (`voice_shopping_replenishment_reminders:<uid>`) and budget caps (`voice_shopping_budget_cap:<uid>`) are stored per-account in `localStorage` rather than synced cross-device via Firestore.
 - **iOS Safari continuous mode:** WebKit restricts continuous `SpeechRecognition`, so hands-free mode falls back to soft auto-restart between utterances.
-- **Cloud Functions rate limiting & LLM gate:** Optional `parseIntent` is disabled by default (`ENABLE_CLOUD_LLM !== 'true'`, returning `503`) and requires a Firebase ID token (`Authorization: Bearer <token>`). The in-memory sliding-window rate limits in `functions/index.js` (`10/min` per caller, `20/min` per IP) are **instance-local**—they reset on cold starts and do not synchronize across concurrent instances. Configure GCP/provider billing caps before enabling Cloud LLM.
+- **Cloud Functions rate limiting & LLM gate:** Optional `parseIntent` is disabled by default (`ENABLE_CLOUD_LLM !== 'true'`, returning `503`) and requires a Firebase ID token (`Authorization: Bearer <token>`). The in-memory sliding-window rate limits in `functions/index.js` (`10/min` per caller, `20/min` per IP) are **instance-local**—they reset on cold starts and do not synchronize across concurrent instances. Configure GCP/provider billing caps before enabling Cloud LLM. `functions/package.json` currently pins `firebase-functions` `^6.0.0` (the emulator logs an outdated-package warning; upgrading is deferred for separate compatibility verification).
 - **Catalog scope:** `public/data/products.json` is a compact curated dataset (`38` items) with sample USD base prices converted via daily FX rates.
 
 ---

@@ -6,7 +6,7 @@ import { RecommendationEngine } from './recommendation-engine.js';
 import { UI } from './ui.js';
 import { syncManager } from './sync-manager.js';
 import { getRuntimeMode, initializeFirebase } from './firebase-bootstrap.js';
-import { refreshDailyExchangeRates } from './i18n.js';
+import { formatMessage, refreshDailyExchangeRates } from './i18n.js';
 
 class App {
   constructor() {
@@ -15,7 +15,7 @@ class App {
     this.syncManager = syncManager;
     this.shoppingList = new ShoppingList(this.syncManager);
     this.productCatalog = new ProductCatalog();
-    this.recommendationEngine = new RecommendationEngine(this.shoppingList, this.productCatalog);
+    this.recommendationEngine = new RecommendationEngine(this.shoppingList, this.productCatalog, { syncManager: this.syncManager });
     this.intentParser = new HybridIntentParser(this.productCatalog, {
       useMockLLM: this.runtimeMode !== 'cloud',
       llmEnabled: true,
@@ -102,7 +102,7 @@ class App {
     this.ui.setSyncStatus('connecting');
     try {
       await initializeFirebase(this.runtimeMode);
-      await this.syncManager.init(this.shoppingList);
+      await this.syncManager.init(this.shoppingList, this.recommendationEngine);
       if (!this.syncManager.isEnabled()) {
         this.ui.setSyncStatus(this.syncManager.syncStatus);
         return;
@@ -204,7 +204,12 @@ class App {
     });
     document.getElementById('clearList')?.addEventListener('click', () => this.clearList());
     document.getElementById('clearCompleted')?.addEventListener('click', () => this.clearCompleted());
+    document.getElementById('openWeeklyPlanBtn')?.addEventListener('click', () => this.generateWeeklyPlan());
+    document.getElementById('refreshWeeklyPlanBtn')?.addEventListener('click', () => this.generateWeeklyPlan());
+    document.getElementById('dismissWeeklyPlanBtn')?.addEventListener('click', () => this.dismissWeeklyPlan());
+    document.getElementById('approveWeeklyPlanBtn')?.addEventListener('click', () => this.approveWeeklyPlan());
     document.getElementById('closeSearch')?.addEventListener('click', () => this.ui.hideSearchResults());
+    document.getElementById('closeComparison')?.addEventListener('click', () => this.closeComparison());
     document.getElementById('language')?.addEventListener('change', (e) => {
       this.voiceRecognition.setLanguage(e.target.value);
       this.ui.applyLanguage(e.target.value);
@@ -448,13 +453,17 @@ class App {
   }
 
   handleMetaCommand(text) {
-    const command = text.toLowerCase().trim();
+    const command = String(text || '')
+      .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
+      .replace(/।/g, '')
+      .toLowerCase()
+      .trim();
     const say = (message, type = 'info') => {
       this.ui.showToast(message, type);
       this.speak(message);
     };
 
-    if (/^(?:undo|restore|bring back)\b/.test(command)) {
+    if (/^(?:undo|restore|bring back|wapas karo|pichla hatao)\b|^अंडू(?:$|\s)/.test(command)) {
       if (this.shoppingList.undo()) {
         this.ui.renderShoppingList();
         this.updateSuggestions();
@@ -465,28 +474,54 @@ class App {
       return true;
     }
 
-    if (/^(?:clear|remove)\s+(?:all\s+)?(?:completed|done|checked)\b/.test(command)) {
+    if (/^(?:clear|remove)\s+(?:all\s+)?(?:completed|done|checked)\b/.test(command) ||
+        /^(?:ho\s+gaye|complete\s+items?)\s+hatao\b/.test(command)) {
       this.clearCompleted();
       return true;
     }
 
-    if (/^(?:clear|empty)\s+(?:all|everything|the\s+list|list)\b/.test(command)) {
+    if (/^(?:clear|empty)\s+(?:all|everything|the\s+list|list)\b/.test(command) ||
+        /^(?:poori\s+list|sab\s+kuch)\s+(?:saaf\s+karo|hatao)\b/.test(command)) {
       this.clearList();
       return true;
     }
 
-    if (/^(?:what'?s|what is|show|calculate)?\s*(?:the\s+)?(?:total|cost|estimate|budget)\b/.test(command)) {
-      const total = this.shoppingList.getEstimatedTotal(this.productCatalog);
-      say(`Estimated total is $${total.toFixed(2)}`, 'success');
+    if (/^(?:what'?s|what is|show|calculate)?\s*(?:(?:the|my)\s+)?(?:total|cost|estimate|budget)\b/.test(command) ||
+        /^(?:total\s+kitna\s+hai|kitna\s+hua|budget\s+batao|kharcha\s+kitna\s+hai)\b|^(?:कुल\s+कितना\s+है|बजट\s+बताओ)(?:$|\s)/.test(command)) {
+      const summary = this.recommendationEngine.getBudgetSummary();
+      const parts = [`Estimated total is ${this.ui.formatPrice(summary.estimatedTotalUsd)}`];
+      if (summary.status === 'over_budget') {
+        parts.push(`over budget by ${this.ui.formatPrice(summary.overspendUsd)}`);
+      } else if (summary.status === 'near_limit' || summary.status === 'under_budget') {
+        parts.push(`${this.ui.formatPrice(summary.headroomUsd)} remaining`);
+      }
+      if (summary.hasUnpricedItems) {
+        parts.push(`excluding ${summary.unpricedItemCount} unpriced item${summary.unpricedItemCount === 1 ? '' : 's'}`);
+      }
+      say(`${parts.join(', ')}.`, summary.status === 'over_budget' ? 'warning' : 'success');
       return true;
     }
 
-    if (/^(?:help|commands|what can you do)\b/.test(command)) {
+    if (/(?:how can i save|budget swaps?|cheaper alternatives?|save money|reduce my bill|cut costs?|paise\s+(?:kaise\s+)?bachaye|sasta\s+vikalp|saste\s+swaps?)\b/.test(command)) {
+      const swaps = this.recommendationEngine.getBudgetSwaps({ limit: 3 });
+      if (swaps.length === 0) {
+        say('No comparable cheaper swaps found for your current list.', 'info');
+      } else {
+        const swapSummary = swaps
+          .map(s => `${s.currentItem.name} to ${s.replacementProduct.name} (save ${this.ui.formatPrice(s.savingsUsd)})`)
+          .join('; ');
+        say(`Cheaper swaps: ${swapSummary}.`, 'info');
+      }
+      return true;
+    }
+
+    if (/^(?:help|commands|what can you do|madad|kya kar sakte ho)\b|^मदद(?:$|\s)/.test(command)) {
       say('Try: add 2 milk, remove bread, find organic under $5, total, undo, clear done', 'info');
       return true;
     }
 
-    if (/^(?:read|what'?s on|show|list)\b.*\blist\b/.test(command)) {
+    if (/^(?:read|what'?s on|show|list)\b.*\blist\b/.test(command) ||
+        /^(?:meri\s+list\s+(?:padho|batao|dikhao)|list\s+(?:padho|batao|dikhao))\b|^सूची\s+(?:पढ़ो|दिखाओ)(?:$|\s)/.test(command)) {
       const items = this.shoppingList.getAll();
       if (items.length === 0) {
         say('Your shopping list is empty', 'info');
@@ -497,7 +532,206 @@ class App {
       return true;
     }
 
+    if (/(?:what|which|show|list|any)\b.*\boverdue\b|\boverdue\b\s+(?:items?|products?|groceries|reminders?)/.test(command)) {
+      const overdue = this.recommendationEngine.getReplenishmentReminders({ limit: 10 })
+        .filter(item => item.dueStatus === 'overdue');
+      if (overdue.length === 0) {
+        say('You have no overdue replenishment items right now.', 'info');
+      } else {
+        const names = overdue.slice(0, 5).map(item => item.name).join(', ');
+        say(`Overdue items: ${names}.`, 'info');
+      }
+      return true;
+    }
+
+    if (/(?:what|which|show|list|any)\b.*\b(?:buy soon|due soon|need soon|replenish|replenishment|running low|restock)\b|\b(?:replenishment reminders?|due soon|kya\s+khatam\s+ho\s+raha\s+hai|kya\s+lena\s+hai|restock\s+dikhao)\b/.test(command)) {
+      const reminders = this.recommendationEngine.getReplenishmentReminders({ limit: 10 });
+      if (reminders.length === 0) {
+        say('You have no replenishment reminders right now.', 'info');
+      } else {
+        const summary = reminders.slice(0, 5)
+          .map(item => `${item.name} (${item.dueStatus === 'overdue' ? 'overdue' : 'due soon'})`)
+          .join(', ');
+        say(`Items to buy soon: ${summary}.`, 'info');
+      }
+      return true;
+    }
+
+    const snoozeMatch = command.match(/^(?:remind me(?:\s+later)?\s+to\s+buy|snooze)\s+(.+?)(?:\s+later|\s+for\s+(\d+)\s+days?)?$/);
+    if (snoozeMatch) {
+      const targetName = snoozeMatch[1].trim().replace(/\s+/g, ' ');
+      const requestedDays = snoozeMatch[2] ? Number(snoozeMatch[2]) : 3;
+      const activeReminders = this.recommendationEngine.getReplenishmentReminders({ limit: 20 });
+      const match = activeReminders.find(r => r.name.toLowerCase().trim() === targetName) ||
+        activeReminders.find(r => r.name.toLowerCase().includes(targetName) || targetName.includes(r.name.toLowerCase()));
+      if (!match) {
+        say(`No active replenishment reminder found for ${targetName}.`, 'warning');
+      } else {
+        try {
+          this.recommendationEngine.snoozeReminder(match.productKey, { days: requestedDays });
+          this.ui.renderReplenishmentReminders?.();
+          say(`Snoozed ${match.name} for ${requestedDays} day${requestedDays === 1 ? '' : 's'}.`, 'success');
+        } catch (err) {
+          say(err.message, 'warning');
+        }
+      }
+      return true;
+    }
+
+    const whyMatch = command.match(/^(?:why\s+(?:did\s+you\s+)?(?:recommend|suggest)|explain\s+(?:why\s+)?(?:you\s+recommended\s+)?|why\s+is\s+|why\s+)(.+?)(?:\s+(?:recommended|suggested))?[?!.]*$/) ||
+      command.match(/^(.+?)\s+(?:kyun\s+(?:suggest|recommend)\s+kiya|kyun\s+bata(?:ya|rahe\s+ho)|kyun|क्यों)(?:\s+है)?[?!.]*$/);
+    if (whyMatch) {
+      const target = whyMatch[1].trim();
+      if (target && !/^(?:is|are|the|this|that|it|my|not)$/.test(target)) {
+        const lang = this.ui?.currentLanguage || document.getElementById('language')?.value || 'en-US';
+        const currency = this.ui?.currentCurrency || 'USD';
+        const explanation = this.recommendationEngine.explainRecommendation(target, { lang, currency });
+        say(explanation.message, explanation.found ? 'info' : 'warning');
+        return true;
+      }
+    }
+
+    if (/(?:what\s+should\s+i\s+buy|what\s+do\s+i\s+need|any\s+suggestions|smart\s+suggestions|contextual\s+recommendations?|shopping\s+briefing|recommend\s+something|give\s+me\s+suggestions|kya\s+lena\s+chahiye|kya\s+kharidu|kya\s+kharidna\s+hai|aur\s+kya\s+chahiye|sujhav\s+do)/.test(command) ||
+        /^(?:क्या\s+लेना\s+चाहिए|क्या\s+खरीदूं|सुझाव\s+दो)(?:$|\s)/.test(command)) {
+      const lang = this.ui?.currentLanguage || document.getElementById('language')?.value || 'en-US';
+      const currency = this.ui?.currentCurrency || 'USD';
+      const briefing = this.recommendationEngine.getAssistantBriefing({ lang, currency });
+      this.ui.renderSuggestions?.(briefing.recommendations);
+      say(briefing.summaryText, 'info');
+      return true;
+    }
+
+    if (/(?:approve\s+(?:the\s+)?weekly\s+plan|approve\s+(?:the\s+)?plan|confirm\s+(?:the\s+)?weekly\s+plan|weekly\s+plan\s+approve\s+karo)/.test(command) ||
+        /^(?:साप्ताहिक\s+प्लान\s+स्वीकृत\s+करो)(?:$|\s)/.test(command)) {
+      if (!this.recommendationEngine.getWeeklyPlan?.()) {
+        const plan = this.generateWeeklyPlan();
+        say(`Generated a ${plan.items.length}-item weekly plan draft. Review and approve when ready.`, 'info');
+      } else {
+        this.approveWeeklyPlan();
+      }
+      return true;
+    }
+
+    if (/(?:dismiss|cancel|close)\s+(?:the\s+)?weekly\s+plan|weekly\s+plan\s+(?:hatao|band\s+karo)/.test(command)) {
+      if (this.recommendationEngine.getWeeklyPlan?.()) {
+        this.dismissWeeklyPlan();
+      } else {
+        say('No active weekly plan draft to dismiss.', 'info');
+      }
+      return true;
+    }
+
+    if (/(?:weekly\s+shopping\s+plan|weekly\s+plan|plan\s+my\s+week|(?:create|generate|show|open|make)\s+(?:a\s+|my\s+)?weekly\s+plan|hafte\s+ka\s+plan|weekly\s+plan\s+(?:dikhao|banao|chahiye))/.test(command) ||
+        /^(?:साप्ताहिक\s+प्लान|हफ्ते\s+का\s+प्लान)(?:$|\s)/.test(command)) {
+      const plan = this.generateWeeklyPlan();
+      if (plan.items.length === 0) {
+        say('No new items needed for the next 7 days.', 'info');
+      } else {
+        say(`Weekly plan draft ready with ${plan.includedCount} selected item${plan.includedCount === 1 ? '' : 's'} (${this.ui.formatPrice(plan.planEstimatedTotalUsd)}). Review and approve to add.`, 'info');
+      }
+      return true;
+    }
+
+    const comparisonQueries = this._parseComparisonCommand(text);
+    if (comparisonQueries) {
+      const comparison = this.recommendationEngine.compareProducts(comparisonQueries);
+      this.ui.renderComparison?.(comparison);
+      if (comparison.status !== 'ok') {
+        say(comparison.message, 'warning');
+      } else {
+        say(this._formatComparisonSpokenSummary(comparison), 'info');
+      }
+      return true;
+    }
+
     return false;
+  }
+
+  _parseComparisonCommand(text) {
+    const cleaned = String(text || '')
+      .replace(/[०-९]/g, (d) => String('०१२३४५६७८९'.indexOf(d)))
+      .replace(/।/g, '')
+      .trim()
+      .replace(/[?!.]+$/g, '')
+      .replace(/\s+/g, ' ');
+    if (!cleaned) return null;
+
+    const stripPart = (part) => String(part || '').replace(/^[,;\s]+|[,;\s]+$/g, '').trim();
+
+    // 1. "which is cheaper, A or B" / "which is cheaper A or B"
+    let match = cleaned.match(/^which\s+(?:is|one\s+is)\s+(?:cheaper|better\s+value|less\s+expensive)[,:]?\s+(.+?)\s+or\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 2. Hinglish: "A aur/ya B mein/me kaunsa/kaun sasta/behtar hai"
+    match = cleaned.match(/^(.+?)\s+(?:aur|ya)\s+(.+?)\s+(?:mein|me)\s+(?:kaunsa|kaun\s+sa|kaun)\s+(?:sasta|behtar|accha)(?:\s+hai)?$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 3. "is A cheaper than B" / Hinglish "kya A B se sasta hai" / "A B se sasta hai kya"
+    match = cleaned.match(/^is\s+(.+?)\s+cheaper\s+than\s+(.+)$/i) ||
+      cleaned.match(/^(?:kya\s+)?(.+?)\s+(.+?)\s+se\s+sasta\s+hai(?:\s+kya)?$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 4. "what's the difference between A and B" / Hinglish "A aur B mein kya farq/antar hai"
+    match = cleaned.match(/^(?:what(?:'s|\s+is)\s+the\s+)?difference\s+between\s+(.+?)\s+and\s+(.+)$/i) ||
+      cleaned.match(/^(.+?)\s+aur\s+(.+?)\s+(?:mein|me)\s+kya\s+(?:farq|fark|antar)\s+hai$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 5. "compare A vs/versus/with/to/and/aur B" / Hinglish "A aur/vs B compare karo"
+    match = cleaned.match(/^compare\s+(.+?)\s+(?:vs\.?|versus|with|to|and|aur)\s+(.+)$/i) ||
+      cleaned.match(/^(.+?)\s+(?:aur|vs\.?|versus)\s+(.+?)\s+(?:compare\s+karo|ki\s+tulna\s+karo)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 6. "A vs B" / "A vs. B" / "A versus B"
+    match = cleaned.match(/^(.+?)\s+(?:vs\.?|versus)\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 7. Single-product alternatives: "alternatives to A" / "substitutes for A" / Hinglish "A ke vikalp/alternatives"
+    match = cleaned.match(/^(?:compare\s+)?(?:alternatives?|substitutes?)\s+(?:to|for)\s+(.+)$/i) ||
+      cleaned.match(/^(.+?)\s+(?:ke|ka)\s+(?:vikalp|alternatives?|substitutes?)(?:\s+dikhao|\s+batao)?$/i);
+    if (match) {
+      return [stripPart(match[1])].filter(Boolean);
+    }
+
+    // 8. Single-product compare: "compare A"
+    match = cleaned.match(/^compare\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1])].filter(Boolean);
+    }
+
+    return null;
+  }
+
+  _formatComparisonSpokenSummary(comparison) {
+    if (!comparison || comparison.status !== 'ok') {
+      return comparison?.message || 'Comparison unavailable.';
+    }
+    if (comparison.mode === 'pair' && comparison.items?.length === 2) {
+      const [a, b] = comparison.items;
+      const { packComparison, unitComparison } = comparison;
+      if (unitComparison?.comparable && !unitComparison.isTie) {
+        const cheaper = unitComparison.cheaperProductId === a.id ? a : b;
+        const pricier = unitComparison.cheaperProductId === a.id ? b : a;
+        return `${cheaper.name} is ${unitComparison.savingsPct}% cheaper per ${unitComparison.unitLabel} (${this.ui.formatPrice(cheaper.unitPriceUsd)} vs ${this.ui.formatPrice(pricier.unitPriceUsd)}).`;
+      }
+      if (packComparison?.comparable && !packComparison.isTie) {
+        const cheaper = packComparison.cheaperProductId === a.id ? a : b;
+        const pricier = packComparison.cheaperProductId === a.id ? b : a;
+        return `${cheaper.name} has a ${packComparison.savingsPct}% lower pack price (${this.ui.formatPrice(cheaper.priceUsd)} vs ${this.ui.formatPrice(pricier.priceUsd)}).`;
+      }
+    }
+    return comparison.summary || 'Product comparison ready.';
   }
 
   async executeIntent(intent) {
@@ -625,13 +859,11 @@ class App {
     const item = this.shoppingList.toggleCompleted(id);
     if (item) {
       if (item.completed) {
-        this._recordedCompletions ??= new Set();
-        if (!this._recordedCompletions.has(item.id)) {
-          this._recordedCompletions.add(item.id);
-          this.recommendationEngine.recordPurchase([item]);
-          this.updateSuggestions();
-        }
+        this.recommendationEngine.recordCompletion(item);
+      } else {
+        this.recommendationEngine.revertCompletion(item.id);
       }
+      this.updateSuggestions();
       this.ui.renderShoppingList();
     }
   }
@@ -642,9 +874,247 @@ class App {
     this.updateSuggestions();
   }
 
+  addReminderItem(reminder) {
+    if (!reminder) return false;
+    const currentItems = this.shoppingList.getAll();
+    const targetName = String(reminder.name || '').toLowerCase().trim();
+    const alreadyOnList = currentItems.some(item =>
+      (reminder.productId != null && item.productId != null && String(item.productId) === String(reminder.productId)) ||
+      String(item.name || '').toLowerCase().trim() === targetName
+    );
+    if (alreadyOnList) {
+      this.ui.renderReplenishmentReminders?.();
+      this.ui.showToast(`${reminder.name} is already on your shopping list`, 'info');
+      return false;
+    }
+
+    const product = (reminder.productId != null && this.productCatalog?.getById?.(reminder.productId)) ||
+      this.productCatalog?.findBestMatch?.(reminder.name) || null;
+    const newItem = {
+      id: crypto.randomUUID(),
+      name: product?.name || reminder.name,
+      category: product?.category || reminder.category || 'Other',
+      quantity: 1,
+      unit: product?.size || 'pcs',
+      productId: product?.id ?? reminder.productId ?? undefined,
+      completed: false
+    };
+
+    try {
+      const result = this.shoppingList.add(newItem);
+      if (result === false) {
+        this.ui.showToast(`Could not add ${reminder.name} to your shopping list`, 'error');
+        return false;
+      }
+    } catch (error) {
+      this.ui.showToast(error?.message || `Could not add ${reminder.name}`, 'error');
+      return false;
+    }
+
+    this.recommendationEngine.markReminderAdded(reminder.productKey);
+    this.ui.render();
+    const message = `Added ${newItem.name} to your shopping list`;
+    this.ui.showToast(message, 'success');
+    this.speak(message);
+    return true;
+  }
+
+  snoozeReminderItem(reminder, days = 3) {
+    if (!reminder) return null;
+    try {
+      const record = this.recommendationEngine.snoozeReminder(reminder.productKey, { days });
+      this.ui.renderReplenishmentReminders?.();
+      if (record) {
+        const message = `Snoozed ${reminder.name} for ${days} day${days === 1 ? '' : 's'}`;
+        this.ui.showToast(message, 'info');
+        this.speak(message);
+      }
+      return record;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      return null;
+    }
+  }
+
+  dismissReminderItem(reminder) {
+    if (!reminder) return null;
+    const record = this.recommendationEngine.dismissReminder(reminder.productKey);
+    this.ui.renderReplenishmentReminders?.();
+    if (record) {
+      const message = `Dismissed reminder for ${reminder.name}`;
+      this.ui.showToast(message, 'info');
+      this.speak(message);
+    }
+    return record;
+  }
+
+  applyBudgetSwap(swap) {
+    if (!swap?.currentItem?.id || !swap?.replacementProduct) return false;
+    const current = this.shoppingList.getAll().find(i => i.id === swap.currentItem.id);
+    if (!current) return false;
+
+    const previousItem = { ...current };
+    const updated = {
+      ...current,
+      name: swap.replacementProduct.name,
+      category: swap.replacementProduct.category || current.category,
+      productId: swap.replacementProduct.id
+    };
+    this.shoppingList.update(updated);
+    this.ui.render();
+    const message = `Swapped ${previousItem.name} for ${updated.name} (saves ${this.ui.formatPrice(swap.savingsUsd)})`;
+    this.ui.showToast(message, 'success', () => {
+      this.shoppingList.update(previousItem);
+      this.ui.render();
+      this.ui.showToast(`Restored ${previousItem.name}`, 'info');
+    });
+    this.speak(`Swapped ${previousItem.name} for ${updated.name}`);
+    return true;
+  }
+
+  addComparisonProduct(product) {
+    if (!product?.name) return false;
+    const currentItems = this.shoppingList.getAll();
+    const targetName = String(product.name).toLowerCase().trim();
+    const alreadyOnList = currentItems.some(item =>
+      (product.id != null && item.productId != null && String(item.productId) === String(product.id)) ||
+      String(item.name || '').toLowerCase().trim() === targetName
+    );
+    if (alreadyOnList) {
+      this.ui.showToast(`${product.name} is already on your shopping list`, 'info');
+      return false;
+    }
+
+    const newItem = {
+      id: crypto.randomUUID(),
+      name: product.name,
+      category: product.category || this.productCatalog?.inferCategory?.(product.name) || 'Other',
+      quantity: 1,
+      unit: product.size || 'pcs',
+      productId: product.id,
+      completed: false
+    };
+    const result = this.shoppingList.add(newItem);
+    if (result === false) {
+      this.ui.showToast(`Could not add ${product.name} to your shopping list`, 'error');
+      return false;
+    }
+
+    this.ui.render();
+    const message = `Added ${product.name} to your shopping list`;
+    this.ui.showToast(message, 'success');
+    this.speak(message);
+    return true;
+  }
+
+  closeComparison() {
+    this.ui.hideComparison?.();
+  }
+
+  dismissSuggestionItem(suggestion) {
+    if (!suggestion) return false;
+    const name = suggestion.product?.name || suggestion.name || '';
+    const ok = this.recommendationEngine.dismissSuggestion?.(suggestion);
+    if (!ok) return false;
+    this.updateSuggestions();
+    const lang = this.ui?.currentLanguage || 'en-US';
+    this.ui.showToast(formatMessage('dismissedSuggestionToast', { name }, lang), 'info');
+    return true;
+  }
+
+  generateWeeklyPlan() {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const plan = this.recommendationEngine.generateWeeklyPlan({ lang, currency });
+    this.ui.renderWeeklyPlan?.(plan);
+    return plan;
+  }
+
+  toggleWeeklyPlanItem(planItemId, included) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const plan = this.recommendationEngine.updateWeeklyPlanItem(planItemId, { included }, { lang, currency });
+    this.ui.renderWeeklyPlan?.(plan);
+    return plan;
+  }
+
+  updateWeeklyPlanItemQuantity(planItemId, quantity) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    try {
+      const plan = this.recommendationEngine.updateWeeklyPlanItem(planItemId, { quantity }, { lang, currency });
+      this.ui.renderWeeklyPlan?.(plan);
+      return plan;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      this.ui.renderWeeklyPlan?.();
+      return null;
+    }
+  }
+
+  swapWeeklyPlanItem(planItemId, replacementProductId) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    try {
+      const plan = this.recommendationEngine.swapWeeklyPlanItem(planItemId, replacementProductId, { lang, currency });
+      this.ui.renderWeeklyPlan?.(plan);
+      return plan;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      return null;
+    }
+  }
+
+  removeWeeklyPlanItem(planItemId) {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const plan = this.recommendationEngine.updateWeeklyPlanItem(planItemId, { remove: true }, { lang, currency });
+    this.ui.renderWeeklyPlan?.(plan);
+    return plan;
+  }
+
+  approveWeeklyPlan() {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const result = this.recommendationEngine.approveWeeklyPlan({ lang, currency });
+    this.ui.render();
+    if (result.failedItems.length > 0) {
+      this.ui.showToast(`Added ${result.addedItems.length} item(s); ${result.failedItems.length} failed and stayed in draft.`, 'warning');
+      return result;
+    }
+    if (result.addedItems.length > 0) {
+      const msg = formatMessage('weeklyPlanApprovedToast', { added: result.addedItems.length }, lang);
+      this.ui.showToast(msg, 'success');
+      this.speak(msg);
+    } else if (result.skippedItems.length > 0) {
+      const msg = formatMessage('weeklyPlanSkippedToast', { skipped: result.skippedItems.length }, lang);
+      this.ui.showToast(msg, 'info');
+    }
+    return result;
+  }
+
+  dismissWeeklyPlan() {
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const dismissed = this.recommendationEngine.dismissWeeklyPlan();
+    this.ui.renderWeeklyPlan?.(null);
+    if (dismissed) {
+      const msg = formatMessage('weeklyPlanDismissedToast', {}, lang);
+      this.ui.showToast(msg, 'info');
+    }
+    return dismissed;
+  }
+
   updateSuggestions() {
-    const suggestions = this.recommendationEngine.getSuggestions();
+    const lang = this.ui?.currentLanguage || 'en-US';
+    const currency = this.ui?.currentCurrency || 'USD';
+    const suggestions = typeof this.recommendationEngine.getContextualRecommendations === 'function'
+      ? this.recommendationEngine.getContextualRecommendations({ lang, currency })
+      : this.recommendationEngine.getSuggestions();
     this.ui.renderSuggestions(suggestions);
+    this.ui.renderReplenishmentReminders?.();
+    this.recommendationEngine.refreshWeeklyPlanDerivedTotals?.({ lang, currency });
+    this.ui.renderWeeklyPlan?.();
+    this.ui.renderBudgetInsights?.();
   }
 
   async copyList(format) {
@@ -703,6 +1173,7 @@ class App {
     const removedIds = this.shoppingList.clearCompleted();
     if (removedIds.length === 0) return;
 
+    this.recommendationEngine.startNewBasket?.();
     this.ui.renderShoppingList();
     this.updateSuggestions();
     const message = `Cleared ${removedIds.length} completed item${removedIds.length === 1 ? '' : 's'}`;
@@ -723,8 +1194,10 @@ class App {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  window.app = new App();
-});
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => {
+    window.app = new App();
+  });
+}
 
 export { App };

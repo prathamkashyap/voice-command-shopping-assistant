@@ -129,13 +129,13 @@ export class ProductCatalog {
 
   inferCategory(itemName) {
     const name = String(itemName || '').toLowerCase();
-    if (/\b(milk|curd|yogurt|paneer|butter|cheese|ghee|cream)\b/.test(name)) return 'Dairy';
-    if (/\b(apple|apples|banana|bananas|tomato|tomatoes|onion|onions|potato|potatoes|spinach|orange|oranges|mango|watermelon|lemon|carrot|garlic|ginger)\b/.test(name)) return 'Produce';
-    if (/\b(bread|bun|buns|pav|croissant|cake|muffin|bagel|toast)\b/.test(name)) return 'Bakery';
-    if (/\b(tea|coffee|juice|soda|water|cola|drink|shake|lassi)\b/.test(name)) return 'Beverages';
-    if (/\b(chicken|fish|mutton|prawn|egg|eggs|meat|salmon|beef|pork)\b/.test(name)) return 'Meat';
-    if (/\b(soap|shampoo|toothpaste|brush|lotion|wash|sanitizer|detergent|tissue)\b/.test(name)) return 'Personal Care';
-    if (/\b(rice|flour|wheat|atta|sugar|salt|oil|dal|lentil|spice|turmeric|cumin|chili|pasta|oats|cereal|biscuit|snacks|chips)\b/.test(name)) return 'Pantry';
+    if (/\b(milk|doodh|curd|yogurt|dahi|paneer|chhena|butter|makkhan|cheese|cheez|ghee|cream)\b/.test(name)) return 'Dairy';
+    if (/\b(apple|apples|seb|banana|bananas|kela|kele|tomato|tomatoes|tamatar|onion|onions|pyaz|potato|potatoes|aloo|spinach|orange|oranges|santra|santre|mango|mangoes|aam|watermelon|tarbooj|pear|pears|naspati|nashpati|lemon|carrot|garlic|ginger)\b/.test(name)) return 'Produce';
+    if (/\b(bread|bun|buns|pav|roti|croissant|cake|muffin|bagel|toast)\b/.test(name)) return 'Bakery';
+    if (/\b(tea|chai|coffee|koffee|juice|soda|water|paani|pani|cola|drink|shake|lassi)\b/.test(name)) return 'Beverages';
+    if (/\b(chicken|murga|fish|machli|machhli|mutton|prawn|egg|eggs|anda|ande|meat|salmon|beef|pork)\b/.test(name)) return 'Meat';
+    if (/\b(soap|shampoo|toothpaste|manjan|dantmanjan|brush|lotion|wash|sanitizer|detergent|tissue)\b/.test(name)) return 'Personal Care';
+    if (/\b(rice|chawal|flour|wheat|atta|sugar|cheeni|salt|namak|oil|tel|dal|lentil|spice|turmeric|haldi|cumin|jeera|chili|mirch|pasta|oats|cereal|biscuit|snacks|chips)\b/.test(name)) return 'Pantry';
     return 'Other';
   }
 
@@ -177,7 +177,13 @@ export class ProductCatalog {
     if (!matched || typeof matched.price !== 'number') return null;
 
     const qty = Number(item?.quantity) || 1;
-    const itemMeasure = this.parseMeasure(`${qty} ${item?.unit || ''}`);
+    let itemMeasure = this.parseMeasure(`${qty} ${item?.unit || ''}`);
+    if (!itemMeasure && item?.unit) {
+      const unitMeasure = this.parseMeasure(item.unit);
+      if (unitMeasure) {
+        itemMeasure = { value: unitMeasure.value * qty, dim: unitMeasure.dim };
+      }
+    }
     const packMeasure = this.parseMeasure(matched.size);
 
     if (itemMeasure && packMeasure && itemMeasure.dim === packMeasure.dim && packMeasure.value > 0) {

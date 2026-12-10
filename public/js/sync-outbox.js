@@ -2,14 +2,18 @@ const DATABASE = 'voice_shopping_sync';
 const STORE = 'outbox';
 const LISTS = 'lists';
 
-function changeProjection(current, groups, listChange) {
+function changeProjection(current, groups, listChange = {}) {
   const items = new Map((current?.items ?? []).map(item => [item.id, item]));
+  const history = new Map((current?.history ?? []).map(event => [event.id, event]));
   for (const group of groups) {
-    for (const item of group.items) items.set(item.id, item);
-    for (const id of group.deletedItemIds) items.delete(id);
+    for (const item of (group.items ?? [])) items.set(item.id, item);
+    for (const id of (group.deletedItemIds ?? [])) items.delete(id);
+    for (const event of (group.historyItems ?? [])) history.set(event.id, event);
+    for (const id of (group.deletedHistoryIds ?? [])) history.delete(id);
   }
   return {
     items: [...items.values()],
+    history: [...history.values()],
     lastDeletedItem: Object.hasOwn(listChange, 'lastDeletedItem')
       ? listChange.lastDeletedItem
       : (current?.lastDeletedItem ?? null)
@@ -103,7 +107,7 @@ export class SyncOutbox {
     });
   }
 
-  async mergeRemote(owner, mergeItems) {
+  async mergeRemote(owner, mergeItems, mergeHistory = null) {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction([STORE, LISTS], 'readwrite');
@@ -113,8 +117,9 @@ export class SyncOutbox {
       let projectionError;
       queue.onsuccess = () => {
         try {
-          const items = mergeItems(cached.result?.items ?? [], queue.result);
-          lists.put({ owner, items, lastDeletedItem: cached.result?.lastDeletedItem ?? null });
+          const items = mergeItems ? mergeItems(cached.result?.items ?? [], queue.result) : (cached.result?.items ?? []);
+          const history = mergeHistory ? mergeHistory(cached.result?.history ?? [], queue.result) : (cached.result?.history ?? []);
+          lists.put({ owner, items, history, lastDeletedItem: cached.result?.lastDeletedItem ?? null });
         } catch (error) {
           projectionError = error;
           transaction.abort();
@@ -153,7 +158,7 @@ export class SyncOutbox {
           store.delete(sequence);
           return;
         }
-        const { owner, mergeItems } = reconciliation;
+        const { owner, mergeItems, mergeHistory } = reconciliation;
         const record = store.get(sequence);
         const lists = transaction.objectStore(LISTS);
         const cached = lists.get(owner);
@@ -171,7 +176,8 @@ export class SyncOutbox {
             store.delete(sequence);
             const list = {
               owner,
-              items: mergeItems(cached.result?.items ?? [], remaining),
+              items: mergeItems ? mergeItems(cached.result?.items ?? [], remaining) : (cached.result?.items ?? []),
+              history: mergeHistory ? mergeHistory(cached.result?.history ?? [], remaining) : (cached.result?.history ?? []),
               lastDeletedItem: cached.result?.lastDeletedItem ?? null
             };
             lists.put(list);

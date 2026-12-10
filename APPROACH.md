@@ -55,22 +55,24 @@ SyncManager + IndexedDB SyncOutbox  ←→  Firestore (syncReceipts + LWW + 8-Ch
 
 | Module | File | Responsibility |
 |---|---|---|
-| **App Controller** | `public/js/app.js` | Coordinates voice/TTS, NLU routing, pairing actions, FX refresh, and diagnostics |
-| **UI View** | `public/js/ui.js` | 4-page workspace, live catalog basket bar, modal focus traps, and live regions |
+| **App Controller** | `public/js/app.js` | Coordinates voice/TTS, meta-commands, NLU routing, pairing, FX refresh, weekly plan, and diagnostics |
+| **UI View** | `public/js/ui.js` | 4-page workspace, reminders, contextual briefings, comparisons, weekly plan, focus traps & live regions |
 | **Shopping State** | `public/js/shopping-list.js` | List state, undo stack, unit-aware totals, and text/Markdown/CSV exports |
 | **Sync & Outbox** | `public/js/sync-manager.js`, `sync-outbox.js` | Realtime listener, receipt transactions, retries, and IndexedDB persistence |
 | **Pairing Manager** | `public/js/pairing-manager.js` | 8-char Web Crypto pairing code creation, atomic claim, revocation, and unpair |
 | **NLU & Schema** | `command-parser.js`, `hybrid-parser.js`, `llm-parser.js`, `intent-schema.js` | Phonetic/Hinglish normalization, rule parsing, and canonical intent contract |
 | **Catalog & Pricing** | `public/js/product-catalog.js` | Department inference, unit-aware pricing, curated deals, and dietary substitutes |
-| **Recommendations** | `public/js/recommendation-engine.js` | Completion-based purchase history, seasonal produce, and deduplicated suggestions |
+| **Recommendations** | `public/js/recommendation-engine.js` | Verified history, co-occurrence, replenishment, budget swaps, comparisons, contextual briefings & weekly plan |
 | **Voice Wrapper** | `public/js/voice-recognition.js` | State-hardened speech recognition, silence timer, and iOS Safari fallback |
-| **i18n & FX** | `public/js/i18n.js` | EN/HI/TE/TA dictionary and daily cached currency conversion |
+| **i18n & FX** | `public/js/i18n.js` | EN/HI/TE/TA dictionary, localized recommendation templates, and daily cached currency conversion |
 
 ---
 
 ## 4. Known Limitations & Future Roadmap
 
 - **Field-level conflict UI:** Concurrent multi-device edits resolve via item-level Last-Write-Wins; true field-level merge UI remains future work.
+- **Session-only assistant & planner state:** Contextual suggestion dismissals and weekly shopping plan drafts reset on reload or account switches.
+- **Device-local reminder & budget-cap state:** Replenishment reminder states and budget caps are persisted per-account in `localStorage` rather than synced cross-device via Firestore.
 - **iOS Safari continuous mode:** WebKit restricts `continuous = true`, so hands-free mode uses soft auto-restart between utterances.
-- **Cloud Functions rate limiting & LLM gate:** Optional `parseIntent` is gated by `ENABLE_CLOUD_LLM === 'true'` and requires a Firebase ID token (`Authorization: Bearer <token>`). Sliding-window rate limits in `functions/index.js` (`rateBuckets`) are **instance-local** in memory—they reset on cold start and are not shared across concurrent instances. Use GCP/provider spending caps if Cloud LLM is enabled.
+- **Cloud Functions rate limiting & LLM gate:** Optional `parseIntent` is gated by `ENABLE_CLOUD_LLM === 'true'` and requires a Firebase ID token (`Authorization: Bearer <token>`). Sliding-window rate limits in `functions/index.js` (`rateBuckets`) are **instance-local** in memory—they reset on cold start and are not shared across concurrent instances. Use GCP/provider spending caps if Cloud LLM is enabled. `functions/package.json` pins `firebase-functions` `^6.0.0` (deferred for separate compatibility verification).
 - **Catalog expansion:** `public/data/products.json` can be expanded with additional regional staples and unit variants.

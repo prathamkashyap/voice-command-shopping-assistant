@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CURRENCIES,
+  TRANSLATIONS,
   applyExchangeRates,
   formatMoney,
   refreshDailyExchangeRates,
@@ -22,6 +23,83 @@ describe('i18n & Currency', () => {
     assert.equal(translate('shoppingListTitle', 'te-IN'), 'షాపింగ్ జాబితా');
     assert.equal(translate('shoppingListTitle', 'ta-IN'), 'ஷாப்பிங் பட்டியல்');
     assert.equal(translate('shoppingListTitle', 'xx-XX'), 'Shopping List');
+  });
+
+  it('provides complete Stage 4-6 UI translations across EN, HI, TE, and TA', () => {
+    const stageKeys = [
+      'replenishmentTitle',
+      'comparisonTitle',
+      'budgetSwapsTitle',
+      'budgetSwapsSubtitle',
+      'closeBtn',
+      'addToListBtn',
+      'onListBtn',
+      'snoozeBtn',
+      'dismissBtn',
+      'swapBtn',
+      'addBtn',
+      'overdueBadge',
+      'dueSoonBadge',
+      'highConfidenceBadge',
+      'mediumConfidenceBadge',
+      'itemsInListLabel',
+      'dealsOnly',
+      'handsFree',
+      'speaking',
+      'didntCatch',
+      'noMatchingItemsTitle',
+      'noMatchingItemsSubtitle',
+      'itemsCompletedLabel',
+      'remainingLabel',
+      'overByLabel',
+      'overBudgetByLabel',
+      'nearLimitLabel',
+      'priceUnavailable',
+      'lowestUnitPrice',
+      'lowestPackPrice',
+      'assistantBriefingLabel',
+      'signalReplenishment',
+      'signalCooccurrence',
+      'signalHistory',
+      'signalBudget',
+      'signalBudgetSwap',
+      'signalSeasonal',
+      'signalDeal',
+      'signalSubstitute',
+      'reasonOverdue',
+      'reasonDueSoon',
+      'reasonCooccurrence',
+      'reasonHistoryWindow',
+      'reasonHistoryInterval',
+      'reasonHistoryOnce',
+      'reasonBudgetSwap',
+      'reasonSeasonal',
+      'reasonDeal',
+      'reasonSubstitute',
+      'budgetFits',
+      'budgetUnpriced',
+      'budgetExceeds',
+      'briefingEmptyList',
+      'briefingListStatus',
+      'briefingOverBudget',
+      'briefingRemainingBudget',
+      'briefingNoCap',
+      'briefingTopPicks',
+      'briefingNoRecommendations',
+      'explainNotFound',
+      'explainPrefix',
+      'dismissedSuggestionToast',
+    ];
+
+    for (const key of stageKeys) {
+      const en = TRANSLATIONS['en-US'][key];
+      assert.ok(typeof en === 'string' && en.length > 0, `Missing en-US key: ${key}`);
+      for (const locale of ['hi-IN', 'te-IN', 'ta-IN']) {
+        const localized = TRANSLATIONS[locale][key];
+        assert.ok(typeof localized === 'string' && localized.length > 0, `Missing ${locale} key: ${key}`);
+        assert.notEqual(localized, en, `${locale}.${key} should be localized, not left in English`);
+      }
+    }
   });
 
   it('fetches and caches daily exchange rates in cloud mode without re-fetching same day', async () => {

@@ -1,4 +1,4 @@
-import { CURRENCIES, formatMoney, translate } from './i18n.js';
+import { CURRENCIES, convertFromUsd, formatMessage, formatMoney, getCurrencyConfig, translate } from './i18n.js';
 import { icon } from './icons.js';
 
 export class UI {
@@ -7,8 +7,13 @@ export class UI {
     this.shoppingListEl = document.getElementById('shoppingList');
     this.emptyStateEl = document.getElementById('emptyState');
     this.listCountEl = document.getElementById('listCount');
+    this.replenishmentSectionEl = document.getElementById('replenishmentSection');
+    this.replenishmentListEl = document.getElementById('replenishmentList');
     this.suggestionsSectionEl = document.getElementById('suggestionsSection');
     this.suggestionsListEl = document.getElementById('suggestionsList');
+    this.comparisonSectionEl = document.getElementById('comparisonSection');
+    this.comparisonContentEl = document.getElementById('comparisonContent');
+    this.activeComparison = null;
     this.searchResultsSectionEl = document.getElementById('searchResultsSection');
     this.searchResultsEl = document.getElementById('searchResults');
     this.recognizedTextEl = document.getElementById('recognizedText');
@@ -41,24 +46,53 @@ export class UI {
 
   initBudgetCap() {
     if (!this.budgetCapInputEl) return;
-    try {
-      const savedCap = localStorage.getItem('voice_shopping_budget_cap');
-      if (savedCap) {
-        this.budgetCapInputEl.value = savedCap;
-      }
-    } catch {
-      // Ignore storage errors
-    }
+    this.syncBudgetCapInput();
     this.budgetCapInputEl.addEventListener('input', () => {
-      try {
-        const val = this.budgetCapInputEl.value.trim();
-        if (val) localStorage.setItem('voice_shopping_budget_cap', val);
-        else localStorage.removeItem('voice_shopping_budget_cap');
-      } catch {
-        // Ignore storage errors
+      const val = this.budgetCapInputEl.value.trim();
+      const engine = this.app?.recommendationEngine;
+      if (!val) {
+        engine?.clearBudgetCap?.();
+      } else {
+        const numeric = Number(val);
+        if (Number.isFinite(numeric) && numeric > 0) {
+          try {
+            engine?.setBudgetCap?.(numeric, this.currentCurrency);
+          } catch (err) {
+            this.showToast(err.message, 'warning');
+          }
+        } else {
+          engine?.clearBudgetCap?.();
+        }
       }
       this.updateCartSummary();
+      this.renderSuggestions();
+      this.app?.recommendationEngine?.refreshWeeklyPlanDerivedTotals?.({
+        lang: this.currentLanguage,
+        currency: this.currentCurrency
+      });
+      this.renderWeeklyPlan();
+      this.renderBudgetInsights();
     });
+  }
+
+  syncBudgetCapInput({ force = false } = {}) {
+    if (!this.budgetCapInputEl) return;
+    if (!force && document.activeElement === this.budgetCapInputEl) return;
+    const engine = this.app?.recommendationEngine;
+    const cap = engine?.getBudgetCap?.();
+    if (!cap) {
+      this.budgetCapInputEl.value = '';
+      return;
+    }
+    const converted = engine.getBudgetCapInCurrency?.(this.currentCurrency);
+    if (converted === null || !Number.isFinite(converted)) {
+      this.budgetCapInputEl.value = '';
+      return;
+    }
+    const cfg = getCurrencyConfig(this.currentCurrency) || CURRENCIES.USD;
+    this.budgetCapInputEl.value = cfg.decimals === 0
+      ? String(Math.round(converted))
+      : converted.toFixed(cfg.decimals);
   }
 
   initModalDismissal() {
@@ -107,8 +141,12 @@ export class UI {
   }
 
   render() {
+    this.syncBudgetCapInput();
     this.renderShoppingList();
+    this.renderReplenishmentReminders();
     this.renderSuggestions();
+    this.renderWeeklyPlan();
+    if (this.activeComparison) this.renderComparison(this.activeComparison);
     this.renderCatalogPage();
     this.renderBudgetInsights();
     this.updateCartSummary();
@@ -155,8 +193,8 @@ export class UI {
     if (items.length === 0) {
       this.shoppingListEl.innerHTML = `
         <div class="empty-state">
-          <p class="empty-title">No matching items found</p>
-          <p class="empty-subtitle">Try clearing your search or filter</p>
+          <p class="empty-title">${this.escapeHtml(translate('noMatchingItemsTitle', this.currentLanguage))}</p>
+          <p class="empty-subtitle">${this.escapeHtml(translate('noMatchingItemsSubtitle', this.currentLanguage))}</p>
         </div>
       `;
       this.updateCartSummary();
@@ -199,36 +237,68 @@ export class UI {
   updateCartSummary() {
     const totalItems = this.app.shoppingList.totalItems;
     const completedCount = this.app.shoppingList.completedCount;
-    const estimatedTotal = this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
+    const summary = this.app.recommendationEngine?.getBudgetSummary?.();
+    const estimatedTotal = summary
+      ? summary.estimatedTotalUsd
+      : this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
 
-    const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
+    const cfg = getCurrencyConfig(this.currentCurrency) || CURRENCIES.USD;
 
     if (this.budgetTotalEl) {
       this.budgetTotalEl.textContent = this.formatPrice(estimatedTotal);
     }
 
     if (this.budgetRemainingEl) {
-      const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
       this.budgetRemainingEl.classList.remove('is-warning', 'is-over');
-      if (Number.isFinite(rawCap) && rawCap > 0) {
-        const convertedTotal = estimatedTotal * cfg.rate;
-        const diff = rawCap - convertedTotal;
-        if (diff < 0) {
-          this.budgetRemainingEl.textContent = `Over by ${cfg.symbol}${Math.abs(diff).toFixed(cfg.decimals)}`;
+      const capUsd = summary?.rawBudgetCapUsd ?? null;
+      const overByLabel = translate('overByLabel', this.currentLanguage);
+      const remainingLabel = translate('remainingLabel', this.currentLanguage);
+      if (capUsd !== null && Number.isFinite(capUsd) && capUsd > 0) {
+        if (summary.status === 'over_budget') {
+          this.budgetRemainingEl.textContent = `${overByLabel} ${this.formatPrice(summary.overspendUsd)}`;
           this.budgetRemainingEl.classList.add('is-over');
         } else {
-          this.budgetRemainingEl.textContent = `${cfg.symbol}${diff.toFixed(cfg.decimals)} remaining`;
-          if (diff <= rawCap * 0.15) {
+          this.budgetRemainingEl.textContent = `${this.formatPrice(summary.headroomUsd)} ${remainingLabel}`;
+          if (summary.status === 'near_limit') {
             this.budgetRemainingEl.classList.add('is-warning');
           }
         }
       } else {
-        this.budgetRemainingEl.textContent = translate('noCapSet', this.currentLanguage);
+        const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
+        if (Number.isFinite(rawCap) && rawCap > 0) {
+          const convertedTotal = estimatedTotal * cfg.rate;
+          const diff = rawCap - convertedTotal;
+          if (diff < 0) {
+            this.budgetRemainingEl.textContent = `${overByLabel} ${cfg.symbol}${Math.abs(diff).toFixed(cfg.decimals)}`;
+            this.budgetRemainingEl.classList.add('is-over');
+          } else {
+            this.budgetRemainingEl.textContent = `${cfg.symbol}${diff.toFixed(cfg.decimals)} ${remainingLabel}`;
+            if (diff <= rawCap * 0.15) {
+              this.budgetRemainingEl.classList.add('is-warning');
+            }
+          }
+        } else {
+          this.budgetRemainingEl.textContent = translate('noCapSet', this.currentLanguage);
+        }
+      }
+    }
+
+    const unpricedNoteEl = document.getElementById('budgetUnpricedNote');
+    if (unpricedNoteEl) {
+      if (summary && summary.unpricedItemCount > 0) {
+        const preview = summary.unpricedItemNames.slice(0, 3).join(', ');
+        const extra = summary.unpricedItemCount > 3 ? ', …' : '';
+        unpricedNoteEl.hidden = false;
+        unpricedNoteEl.textContent = `Estimate excludes ${summary.unpricedItemCount} unpriced item${summary.unpricedItemCount === 1 ? '' : 's'} (${preview}${extra}) — not counted as free.`;
+      } else {
+        unpricedNoteEl.hidden = true;
+        unpricedNoteEl.textContent = '';
       }
     }
 
     if (this.completedLabelEl) {
-      this.completedLabelEl.textContent = `${completedCount} of ${totalItems} items completed`;
+      const completedText = translate('itemsCompletedLabel', this.currentLanguage);
+      this.completedLabelEl.textContent = `${completedCount} / ${totalItems} ${completedText}`;
     }
 
     if (this.completedProgressEl) {
@@ -327,42 +397,144 @@ export class UI {
     return div;
   }
 
-  renderSuggestions(suggestions = this.app.recommendationEngine.getSuggestions()) {
+  renderReplenishmentReminders(reminders = this.app.recommendationEngine?.getReplenishmentReminders?.() || []) {
+    if (!this.replenishmentSectionEl || !this.replenishmentListEl) return;
+
+    if (!reminders || reminders.length === 0) {
+      this.replenishmentSectionEl.hidden = true;
+      this.replenishmentListEl.innerHTML = '';
+      return;
+    }
+
+    this.replenishmentSectionEl.hidden = false;
+    this.replenishmentListEl.innerHTML = '';
+
+    for (const reminder of reminders) {
+      const div = document.createElement('div');
+      div.className = `replenishment-item replenishment-item--${reminder.dueStatus}`;
+      div.dataset.productKey = reminder.productKey;
+
+      const isOverdue = reminder.dueStatus === 'overdue';
+      const statusLabel = translate(isOverdue ? 'overdueBadge' : 'dueSoonBadge', this.currentLanguage);
+      const confidenceLabel = translate(reminder.confidence === 'high' ? 'highConfidenceBadge' : 'mediumConfidenceBadge', this.currentLanguage);
+      const addLabel = translate('addToListBtn', this.currentLanguage);
+      const snoozeLabel = translate('snoozeBtn', this.currentLanguage);
+      const dismissLabel = translate('dismissBtn', this.currentLanguage);
+
+      div.innerHTML = `
+        <div class="replenishment-info">
+          <div class="replenishment-name">${this.escapeHtml(reminder.name)}</div>
+          <div class="replenishment-meta">
+            <span class="replenishment-badge replenishment-badge--${this.escapeHtml(reminder.dueStatus)}">${this.escapeHtml(statusLabel)}</span>
+            <span class="replenishment-confidence">${this.escapeHtml(confidenceLabel)}</span>
+            <span class="replenishment-reason">${this.escapeHtml(reminder.reason)}</span>
+          </div>
+        </div>
+        <div class="replenishment-actions">
+          <button type="button" class="btn btn-primary btn-sm replenishment-add-btn" aria-label="${this.escapeHtml(addLabel)}: ${this.escapeHtml(reminder.name)}">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(addLabel)}</span></button>
+          <button type="button" class="btn btn-secondary btn-sm replenishment-snooze-btn" aria-label="${this.escapeHtml(snoozeLabel)}: ${this.escapeHtml(reminder.name)}">${this.escapeHtml(snoozeLabel)}</button>
+          <button type="button" class="btn btn-ghost btn-sm replenishment-dismiss-btn" aria-label="${this.escapeHtml(dismissLabel)}: ${this.escapeHtml(reminder.name)}">${this.escapeHtml(dismissLabel)}</button>
+        </div>
+      `;
+
+      div.querySelector('.replenishment-add-btn')?.addEventListener('click', () => {
+        this.app.addReminderItem(reminder);
+      });
+      div.querySelector('.replenishment-snooze-btn')?.addEventListener('click', () => {
+        this.app.snoozeReminderItem(reminder);
+      });
+      div.querySelector('.replenishment-dismiss-btn')?.addEventListener('click', () => {
+        this.app.dismissReminderItem(reminder);
+      });
+
+      this.replenishmentListEl.appendChild(div);
+    }
+  }
+
+  renderSuggestions(suggestions = null) {
     if (!this.suggestionsSectionEl || !this.suggestionsListEl) return;
-    
-    if (suggestions.length === 0) {
+
+    const briefingEl = document.getElementById('assistantBriefing');
+    const briefing = this.app.recommendationEngine?.getAssistantBriefing?.({
+      lang: this.currentLanguage,
+      currency: this.currentCurrency
+    });
+    const items = Array.isArray(suggestions)
+      ? suggestions
+      : (briefing?.recommendations || this.app.recommendationEngine.getSuggestions());
+
+    if (items.length === 0) {
       this.suggestionsSectionEl.hidden = true;
+      if (briefingEl) {
+        briefingEl.hidden = true;
+        briefingEl.textContent = '';
+      }
       return;
     }
 
     this.suggestionsSectionEl.hidden = false;
+    if (briefingEl) {
+      if (briefing?.summaryText) {
+        briefingEl.hidden = false;
+        briefingEl.textContent = briefing.summaryText;
+      } else {
+        briefingEl.hidden = true;
+        briefingEl.textContent = '';
+      }
+    }
     this.suggestionsListEl.innerHTML = '';
 
-    for (const suggestion of suggestions) {
+    for (const suggestion of items) {
       const div = document.createElement('div');
       div.className = `suggestion-item suggestion-item--${suggestion.type}`;
-      
+
       const typeLabels = {
-        history: 'Based on history',
-        seasonal: 'Seasonal highlight',
-        substitute: 'Smart substitute'
+        history: translate('signalHistory', this.currentLanguage),
+        complementary: translate('signalCooccurrence', this.currentLanguage),
+        seasonal: translate('signalSeasonal', this.currentLanguage),
+        substitute: translate('signalSubstitute', this.currentLanguage),
+        budget_swap: translate('signalBudgetSwap', this.currentLanguage),
+        replenishment: translate('signalReplenishment', this.currentLanguage),
+        deal: translate('signalDeal', this.currentLanguage),
       };
+      const isSwap = suggestion.type === 'budget_swap' && suggestion.metadata?.swap;
+      const signalTags = Array.isArray(suggestion.signalLabels) && suggestion.signalLabels.length > 0
+        ? suggestion.signalLabels.map((label, idx) => {
+            const sigType = suggestion.signals?.[idx] || suggestion.type;
+            return `<span class="suggestion-badge suggestion-badge--${this.escapeHtml(sigType)}">${this.escapeHtml(label)}</span>`;
+          }).join('')
+        : `<span class="suggestion-badge">${this.escapeHtml(typeLabels[suggestion.type] || 'Suggestion')}</span>`;
+
+      const budgetNoteHtml = suggestion.budgetNote
+        ? `<span class="suggestion-budget-note suggestion-budget-note--${this.escapeHtml(suggestion.budgetFit || 'fits')}">${this.escapeHtml(suggestion.budgetNote)}</span>`
+        : '';
+
+      const actionLabel = translate(isSwap ? 'swapBtn' : 'addBtn', this.currentLanguage);
+      const dismissLabel = translate('dismissBtn', this.currentLanguage);
 
       div.innerHTML = `
         <div class="suggestion-info">
           <div class="suggestion-name">${this.escapeHtml(suggestion.product.name)}</div>
           <div class="suggestion-meta">
-            <span class="suggestion-badge">${typeLabels[suggestion.type] || 'Suggestion'}</span>
+            <span class="suggestion-signals">${signalTags}</span>
             <span class="suggestion-reason">${this.escapeHtml(suggestion.reason)}</span>
+            ${budgetNoteHtml}
           </div>
         </div>
         <div class="suggestion-side">
           <span class="suggestion-price">${this.escapeHtml(this.formatPrice(suggestion.product.price))}</span>
-          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>Add</span></button>
+          <div class="suggestion-actions">
+            <button type="button" class="btn btn-primary btn-sm suggestion-action-btn">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(actionLabel)}</span></button>
+            <button type="button" class="btn btn-ghost btn-sm suggestion-dismiss-btn" aria-label="${this.escapeHtml(dismissLabel)}: ${this.escapeHtml(suggestion.product.name)}">${this.escapeHtml(dismissLabel)}</button>
+          </div>
         </div>
       `;
 
-      div.querySelector('button').addEventListener('click', () => {
+      div.querySelector('.suggestion-action-btn')?.addEventListener('click', () => {
+        if (isSwap) {
+          this.app.applyBudgetSwap?.(suggestion.metadata.swap);
+          return;
+        }
         const newItem = {
           id: crypto.randomUUID(),
           name: suggestion.product.name,
@@ -373,11 +545,15 @@ export class UI {
           completed: false
         };
         this.app.shoppingList.add(newItem);
-        this.app.recommendationEngine.recordPurchase([newItem]);
         this.renderShoppingList();
         this.renderSuggestions();
+        this.renderBudgetInsights();
         this.showToast(`Added ${suggestion.product.name}`, 'success');
         this.app.speak(`Added ${suggestion.product.name}`);
+      });
+
+      div.querySelector('.suggestion-dismiss-btn')?.addEventListener('click', () => {
+        this.app.dismissSuggestionItem?.(suggestion);
       });
 
       this.suggestionsListEl.appendChild(div);
@@ -412,7 +588,7 @@ export class UI {
         </div>
         <div class="suggestion-side">
           <span class="product-price"></span>
-          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>Add</span></button>
+          <button class="btn btn-primary btn-sm">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(translate('addBtn', this.currentLanguage))}</span></button>
         </div>
       `;
 
@@ -428,7 +604,6 @@ export class UI {
           completed: false
         };
         this.app.shoppingList.add(newItem);
-        this.app.recommendationEngine.recordPurchase([newItem]);
         this.renderShoppingList();
         this.app.updateSuggestions();
         this.hideSearchResults();
@@ -445,6 +620,149 @@ export class UI {
   hideSearchResults() {
     if (this.searchResultsSectionEl) {
       this.searchResultsSectionEl.hidden = true;
+    }
+  }
+
+  renderComparison(comparison = this.activeComparison) {
+    if (!this.comparisonSectionEl || !this.comparisonContentEl) return;
+    if (!comparison) {
+      this.hideComparison();
+      return;
+    }
+
+    this.activeComparison = comparison;
+    this.comparisonSectionEl.hidden = false;
+    this.comparisonContentEl.innerHTML = '';
+
+    if (comparison.status !== 'ok') {
+      const notice = document.createElement('div');
+      notice.className = 'comparison-notice';
+      notice.textContent = comparison.message || 'Could not complete product comparison.';
+      this.comparisonContentEl.appendChild(notice);
+      return;
+    }
+
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'comparison-summary';
+    const summaryParts = [];
+    if (comparison.mode === 'pair' && comparison.items?.length === 2) {
+      const [a, b] = comparison.items;
+      const { packComparison, unitComparison } = comparison;
+      if (unitComparison?.comparable) {
+        if (unitComparison.isTie) {
+          summaryParts.push(`${a.name} and ${b.name} have the same unit price (${this.formatPrice(a.unitPriceUsd)} / ${unitComparison.unitLabel}).`);
+        } else {
+          const cheaper = unitComparison.cheaperProductId === a.id ? a : b;
+          const pricier = unitComparison.cheaperProductId === a.id ? b : a;
+          summaryParts.push(`${cheaper.name} is ${unitComparison.savingsPct}% cheaper per ${unitComparison.unitLabel} (${this.formatPrice(cheaper.unitPriceUsd)}/${unitComparison.unitLabel} vs ${this.formatPrice(pricier.unitPriceUsd)}/${unitComparison.unitLabel}).`);
+        }
+      } else if (packComparison?.comparable) {
+        if (packComparison.isTie) {
+          summaryParts.push(`${a.name} and ${b.name} have the same pack price (${this.formatPrice(a.priceUsd)}).`);
+        } else {
+          const cheaper = packComparison.cheaperProductId === a.id ? a : b;
+          const pricier = packComparison.cheaperProductId === a.id ? b : a;
+          summaryParts.push(`${cheaper.name} has a ${packComparison.savingsPct}% lower pack price (${this.formatPrice(cheaper.priceUsd)} vs ${this.formatPrice(pricier.priceUsd)}, saving ${this.formatPrice(packComparison.savingsUsd)}).`);
+        }
+        if (unitComparison?.reason) {
+          summaryParts.push(unitComparison.reason);
+        }
+      } else {
+        summaryParts.push(comparison.summary || `Comparing ${a.name} and ${b.name}.`);
+      }
+    } else {
+      summaryParts.push(comparison.summary || 'Product comparison');
+    }
+    summaryEl.textContent = summaryParts.join(' ');
+    this.comparisonContentEl.appendChild(summaryEl);
+
+    const currentItems = this.app?.shoppingList?.getAll?.() || [];
+    const grid = document.createElement('div');
+    grid.className = 'comparison-grid';
+
+    for (const item of comparison.items || []) {
+      const isOnList = currentItems.some(li =>
+        (item.id != null && li.productId != null && String(li.productId) === String(item.id)) ||
+        String(li.name || '').toLowerCase().trim() === String(item.name || '').toLowerCase().trim()
+      );
+      const isCheapestUnit = Boolean(comparison.unitComparison?.comparable && !comparison.unitComparison.isTie && comparison.unitComparison.cheaperProductId === item.id);
+      const isCheapestPack = Boolean(comparison.packComparison?.comparable && !comparison.packComparison.isTie && comparison.packComparison.cheaperProductId === item.id);
+
+      const card = document.createElement('div');
+      card.className = 'comparison-card';
+      card.dataset.productId = String(item.id ?? '');
+
+      const badges = [];
+      if (isCheapestUnit) {
+        badges.push(`<span class="comparison-badge comparison-badge--value">${this.escapeHtml(translate('lowestUnitPrice', this.currentLanguage))}</span>`);
+      } else if (isCheapestPack && !comparison.unitComparison?.comparable) {
+        badges.push(`<span class="comparison-badge comparison-badge--value">${this.escapeHtml(translate('lowestPackPrice', this.currentLanguage))}</span>`);
+      }
+      if (item.isOrganic) {
+        badges.push('<span class="comparison-badge comparison-badge--organic">Organic</span>');
+      }
+      if (item.deal?.badge) {
+        badges.push(`<span class="comparison-badge comparison-badge--deal">${this.escapeHtml(item.deal.badge)}</span>`);
+      }
+
+      const priceHtml = item.priceUsd !== null
+        ? `<span class="comparison-pack-price">${this.escapeHtml(this.formatPrice(item.priceUsd))}</span>`
+        : `<span class="comparison-pack-price">${this.escapeHtml(translate('priceUnavailable', this.currentLanguage))}</span>`;
+      const unitHtml = item.unitPriceUsd !== null && item.unitLabel
+        ? `<span class="comparison-unit-price">${this.escapeHtml(this.formatPrice(item.unitPriceUsd))} / ${this.escapeHtml(item.unitLabel)}</span>`
+        : '';
+
+      const attrRows = [];
+      if (item.brand) attrRows.push(`<div><span>Brand</span><strong>${this.escapeHtml(item.brand)}</strong></div>`);
+      if (item.category) attrRows.push(`<div><span>Category</span><strong>${this.escapeHtml(item.category)}</strong></div>`);
+      if (item.size) attrRows.push(`<div><span>Pack size</span><strong>${this.escapeHtml(item.size)}</strong></div>`);
+      if (item.deal?.originalPrice) attrRows.push(`<div><span>Regular price</span><strong>${this.escapeHtml(this.formatPrice(item.deal.originalPrice))}</strong></div>`);
+      if (item.purchaseHistory) {
+        const { purchaseOccasions, totalPurchases } = item.purchaseHistory;
+        attrRows.push(`<div><span>Your history</span><strong>${purchaseOccasions} trip${purchaseOccasions === 1 ? '' : 's'} (${totalPurchases} purchase${totalPurchases === 1 ? '' : 's'})</strong></div>`);
+      }
+      if (item.budgetFit) {
+        attrRows.push(`<div><span>Budget fit</span><strong class="comparison-budget--${this.escapeHtml(item.budgetFit.status)}">${this.escapeHtml(item.budgetFit.note)}</strong></div>`);
+      }
+
+      const onListLabel = translate('onListBtn', this.currentLanguage);
+      const addToListLabel = translate('addToListBtn', this.currentLanguage);
+      card.innerHTML = `
+        <div class="comparison-card-head">
+          <div class="comparison-card-title">${this.escapeHtml(item.name)}</div>
+          ${badges.length ? `<div class="comparison-badges">${badges.join('')}</div>` : ''}
+        </div>
+        <div class="comparison-price-row">
+          ${priceHtml}
+          ${unitHtml}
+        </div>
+        <div class="comparison-attrs">${attrRows.join('')}</div>
+        <div class="comparison-card-actions">
+          <button type="button" class="btn ${isOnList ? 'btn-ghost' : 'btn-primary'} btn-sm comparison-add-btn" ${isOnList ? 'disabled' : ''}>
+            ${isOnList ? this.escapeHtml(onListLabel) : `${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(addToListLabel)}</span>`}
+          </button>
+        </div>
+      `;
+
+      if (!isOnList) {
+        card.querySelector('.comparison-add-btn')?.addEventListener('click', () => {
+          this.app?.addComparisonProduct?.(item.product);
+        });
+      }
+      grid.appendChild(card);
+    }
+
+    this.comparisonContentEl.appendChild(grid);
+    this.comparisonSectionEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  hideComparison() {
+    this.activeComparison = null;
+    if (this.comparisonSectionEl) {
+      this.comparisonSectionEl.hidden = true;
+    }
+    if (this.comparisonContentEl) {
+      this.comparisonContentEl.innerHTML = '';
     }
   }
 
@@ -466,12 +784,12 @@ export class UI {
 
   setStatus(status, label) {
     const labels = {
-      idle: 'Tap to speak',
-      listening: 'Listening…',
-      processing: 'Processing intent…',
-      speaking: label || 'Speaking…',
-      success: label || 'Understood',
-      error: label || "Didn't catch that"
+      idle: translate('tapToSpeak', this.currentLanguage),
+      listening: translate('listening', this.currentLanguage),
+      processing: translate('processing', this.currentLanguage),
+      speaking: label || translate('speaking', this.currentLanguage),
+      success: label || translate('understood', this.currentLanguage),
+      error: label || translate('didntCatch', this.currentLanguage)
     };
 
     if (this.micButton) this.micButton.dataset.status = status;
@@ -845,7 +1163,19 @@ export class UI {
       const key = el.dataset.i18nPlaceholder;
       if (key) el.setAttribute('placeholder', translate(key, this.currentLanguage));
     });
+    if (!this.app?.voiceRecognition?.isListening) {
+      this.setStatus('idle');
+    }
     if (this.app?.shoppingList) {
+      this.renderReplenishmentReminders();
+      this.renderSuggestions();
+      this.app?.recommendationEngine?.refreshWeeklyPlanDerivedTotals?.({
+        lang: this.currentLanguage,
+        currency: this.currentCurrency
+      });
+      this.renderWeeklyPlan();
+      if (this.activeComparison) this.renderComparison(this.activeComparison);
+      this.renderBudgetInsights();
       this.updateCartSummary();
     }
   }
@@ -858,6 +1188,7 @@ export class UI {
       // Ignore storage errors
     }
     this.updateFxBadge();
+    this.syncBudgetCapInput({ force: true });
     this.render();
   }
 
@@ -1007,16 +1338,86 @@ export class UI {
     const totalEl = document.getElementById('insightTotal');
     const capEl = document.getElementById('insightCap');
     const countEl = document.getElementById('insightCount');
+    const metaEl = document.getElementById('insightBudgetMeta');
+    const capStatusEl = document.getElementById('insightCapStatus');
+    const unpricedEl = document.getElementById('insightUnpricedNote');
+    const swapsSectionEl = document.getElementById('budgetSwapsSection');
+    const swapsListEl = document.getElementById('budgetSwapsList');
     const listEl = document.getElementById('categoryBreakdownList');
     if (!this.app?.shoppingList || !this.app?.productCatalog) return;
 
-    const estimatedTotal = this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
-    const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
-    const rawCap = this.budgetCapInputEl ? parseFloat(this.budgetCapInputEl.value) : NaN;
+    const summary = this.app.recommendationEngine?.getBudgetSummary?.();
+    const estimatedTotal = summary
+      ? summary.estimatedTotalUsd
+      : this.app.shoppingList.getEstimatedTotal(this.app.productCatalog);
 
     if (totalEl) totalEl.textContent = this.formatPrice(estimatedTotal);
-    if (capEl) capEl.textContent = Number.isFinite(rawCap) && rawCap > 0 ? `${cfg.symbol}${rawCap.toFixed(cfg.decimals)}` : translate('noCapSet', this.currentLanguage);
+    if (metaEl && summary) {
+      metaEl.textContent = `Remaining: ${this.formatPrice(summary.remainingListEstimatedTotalUsd)} • Completed: ${this.formatPrice(summary.completedEstimatedTotalUsd)}`;
+    }
+
+    if (capEl) {
+      if (summary && summary.rawBudgetCapUsd !== null) {
+        capEl.textContent = this.formatPrice(summary.rawBudgetCapUsd);
+      } else {
+        capEl.textContent = translate('noCapSet', this.currentLanguage);
+      }
+    }
+
+    if (capStatusEl) {
+      capStatusEl.classList.remove('is-warning', 'is-over');
+      if (!summary || summary.status === 'no_cap') {
+        capStatusEl.textContent = '';
+      } else if (summary.status === 'over_budget') {
+        capStatusEl.textContent = `${translate('overBudgetByLabel', this.currentLanguage)} ${this.formatPrice(summary.overspendUsd)}`;
+        capStatusEl.classList.add('is-over');
+      } else if (summary.status === 'near_limit') {
+        capStatusEl.textContent = `${translate('nearLimitLabel', this.currentLanguage)} (${this.formatPrice(summary.headroomUsd)})`;
+        capStatusEl.classList.add('is-warning');
+      } else {
+        capStatusEl.textContent = `${this.formatPrice(summary.headroomUsd)} ${translate('remainingLabel', this.currentLanguage)}`;
+      }
+    }
+
     if (countEl) countEl.textContent = String(this.app.shoppingList.totalItems);
+    if (unpricedEl) {
+      if (summary && summary.unpricedItemCount > 0) {
+        unpricedEl.hidden = false;
+        unpricedEl.textContent = `${summary.unpricedItemCount} unpriced (${summary.unpricedItemNames.slice(0, 3).join(', ')})`;
+      } else {
+        unpricedEl.hidden = true;
+        unpricedEl.textContent = '';
+      }
+    }
+
+    if (swapsSectionEl && swapsListEl) {
+      const swaps = this.app.recommendationEngine?.getBudgetSwaps?.({ limit: 4 }) || [];
+      if (swaps.length === 0) {
+        swapsSectionEl.hidden = true;
+        swapsListEl.innerHTML = '';
+      } else {
+        swapsSectionEl.hidden = false;
+        swapsListEl.innerHTML = '';
+        for (const swap of swaps) {
+          const row = document.createElement('div');
+          row.className = 'budget-swap-row';
+          row.innerHTML = `
+            <div class="budget-swap-info">
+              <div class="budget-swap-title">${this.escapeHtml(swap.currentItem.name)} → ${this.escapeHtml(swap.replacementProduct.name)}</div>
+              <div class="budget-swap-meta">
+                <span>${this.escapeHtml(this.formatPrice(swap.currentCostUsd))} → ${this.escapeHtml(this.formatPrice(swap.replacementCostUsd))}</span>
+                <span class="budget-swap-savings"> • Save ${this.escapeHtml(this.formatPrice(swap.savingsUsd))}</span>
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm budget-swap-btn">${this.escapeHtml(translate('swapBtn', this.currentLanguage))}</button>
+          `;
+          row.querySelector('.budget-swap-btn')?.addEventListener('click', () => {
+            this.app.applyBudgetSwap?.(swap);
+          });
+          swapsListEl.appendChild(row);
+        }
+      }
+    }
 
     if (!listEl) return;
     const byCategory = new Map();
@@ -1024,13 +1425,17 @@ export class UI {
       const matched = item.productId
         ? this.app.productCatalog.getById(item.productId)
         : this.app.productCatalog.findBestMatch(item.name);
-      const cost = matched && typeof matched.price === 'number' ? matched.price * item.quantity : 0;
+      const estimated = typeof this.app.productCatalog.estimateItemPrice === 'function'
+        ? this.app.productCatalog.estimateItemPrice(item, matched)
+        : (matched && typeof matched.price === 'number' ? matched.price * item.quantity : null);
+      const cost = typeof estimated === 'number' && Number.isFinite(estimated) ? estimated : 0;
+      if (cost <= 0) continue;
       const cat = item.category || 'Other';
       byCategory.set(cat, (byCategory.get(cat) || 0) + cost);
     }
     listEl.innerHTML = '';
     if (byCategory.size === 0) {
-      listEl.innerHTML = '<p class="no-results">Add items to your list to see category spend.</p>';
+      listEl.innerHTML = '<p class="no-results">Add priced items to your list to see category spend.</p>';
       return;
     }
     const maxSpend = Math.max(...byCategory.values(), 0.01);
@@ -1049,6 +1454,162 @@ export class UI {
       `;
       row.querySelector('.breakdown-fill').style.width = `${pct}%`;
       listEl.appendChild(row);
+    }
+  }
+
+  renderWeeklyPlan(plan = this.app?.recommendationEngine?.getWeeklyPlan?.()) {
+    const sectionEl = document.getElementById('weeklyPlanSection');
+    const staleEl = document.getElementById('weeklyPlanStaleNote');
+    const summaryEl = document.getElementById('weeklyPlanSummary');
+    const unpricedEl = document.getElementById('weeklyPlanUnpricedNote');
+    const listEl = document.getElementById('weeklyPlanList');
+    const approveBtn = document.getElementById('approveWeeklyPlanBtn');
+    if (!sectionEl || !listEl || !summaryEl) return;
+
+    if (!plan) {
+      sectionEl.hidden = true;
+      listEl.innerHTML = '';
+      summaryEl.innerHTML = '';
+      if (staleEl) {
+        staleEl.hidden = true;
+        staleEl.textContent = '';
+      }
+      if (unpricedEl) {
+        unpricedEl.hidden = true;
+        unpricedEl.textContent = '';
+      }
+      return;
+    }
+
+    const lang = this.currentLanguage;
+    sectionEl.hidden = false;
+
+    if (staleEl) {
+      if (plan.isStale) {
+        staleEl.hidden = false;
+        staleEl.textContent = translate('weeklyPlanStaleNote', lang);
+      } else {
+        staleEl.hidden = true;
+        staleEl.textContent = '';
+      }
+    }
+
+    let budgetChipHtml = '';
+    if (plan.budgetCapUsd !== null && Number.isFinite(plan.budgetCapUsd)) {
+      if (plan.budgetStatus === 'over_budget') {
+        budgetChipHtml = `<span class="weekly-plan-budget-chip is-over">${this.escapeHtml(translate('overBudgetByLabel', lang))} ${this.escapeHtml(this.formatPrice(plan.overspendUsd))}</span>`;
+      } else if (plan.budgetStatus === 'near_limit') {
+        budgetChipHtml = `<span class="weekly-plan-budget-chip is-warning">${this.escapeHtml(translate('nearLimitLabel', lang))} (${this.escapeHtml(this.formatPrice(plan.headroomUsd))})</span>`;
+      } else {
+        budgetChipHtml = `<span class="weekly-plan-budget-chip">${this.escapeHtml(this.formatPrice(plan.headroomUsd))} ${this.escapeHtml(translate('remainingLabel', lang))}</span>`;
+      }
+    }
+
+    summaryEl.innerHTML = `
+      <div class="weekly-plan-metric"><span>${this.escapeHtml(translate('weeklyPlanCostLabel', lang))}</span><strong>${this.escapeHtml(this.formatPrice(plan.planEstimatedTotalUsd))}</strong></div>
+      <div class="weekly-plan-metric"><span>${this.escapeHtml(translate('weeklyPlanExistingLabel', lang))}</span><strong>${this.escapeHtml(this.formatPrice(plan.existingListEstimatedTotalUsd))}</strong></div>
+      <div class="weekly-plan-metric"><span>${this.escapeHtml(translate('weeklyPlanProjectedLabel', lang))}</span><strong>${this.escapeHtml(this.formatPrice(plan.projectedListTotalUsd))}</strong></div>
+      ${budgetChipHtml}
+    `;
+
+    if (unpricedEl) {
+      if (plan.unpricedItemCount > 0) {
+        unpricedEl.hidden = false;
+        unpricedEl.textContent = formatMessage('weeklyPlanUnpricedNote', {
+          count: plan.unpricedItemCount,
+          names: plan.unpricedItemNames.join(', ')
+        }, lang);
+      } else {
+        unpricedEl.hidden = true;
+        unpricedEl.textContent = '';
+      }
+    }
+
+    listEl.innerHTML = '';
+    if (!plan.items || plan.items.length === 0) {
+      listEl.innerHTML = `<p class="weekly-plan-empty">${this.escapeHtml(translate('weeklyPlanEmpty', lang))}</p>`;
+      if (approveBtn) approveBtn.disabled = true;
+      return;
+    }
+
+    for (const item of plan.items) {
+      const row = document.createElement('div');
+      row.className = `weekly-plan-item ${item.included ? '' : 'is-excluded'}`;
+      row.dataset.planItemId = item.id;
+
+      const signalsHtml = (item.signalLabels || []).map((label, idx) => {
+        const sigType = item.signals?.[idx] || 'history';
+        return `<span class="suggestion-badge suggestion-badge--${this.escapeHtml(sigType)}">${this.escapeHtml(label)}</span>`;
+      }).join('');
+
+      const priceText = item.estimatedTotalUsd !== null
+        ? this.formatPrice(item.estimatedTotalUsd)
+        : translate('priceUnavailable', lang);
+
+      const swapsHtml = (item.swapOptions || []).map((opt) => {
+        const swapLabel = formatMessage('weeklyPlanSwapTo', {
+          name: opt.name,
+          savings: this.formatPrice(opt.savingsTotalUsd)
+        }, lang);
+        return `<button type="button" class="btn btn-ghost btn-sm weekly-plan-swap-btn" data-product-id="${this.escapeHtml(String(opt.productId))}">${this.escapeHtml(swapLabel)}</button>`;
+      }).join('');
+
+      row.innerHTML = `
+        <label class="weekly-plan-check-wrap">
+          <input type="checkbox" class="weekly-plan-item-check" aria-label="Include ${this.escapeHtml(item.name)} in weekly plan">
+        </label>
+        <div class="weekly-plan-item-info">
+          <div class="weekly-plan-item-title">
+            <span class="weekly-plan-item-name">${this.escapeHtml(item.name)}</span>
+            <span class="weekly-plan-item-unit">${this.escapeHtml(item.unit)}</span>
+          </div>
+          <div class="weekly-plan-item-meta">
+            <span class="suggestion-signals">${signalsHtml}</span>
+            <span class="weekly-plan-item-reason">${this.escapeHtml(item.reason)}</span>
+          </div>
+          ${swapsHtml ? `<div class="weekly-plan-swap-row">${swapsHtml}</div>` : ''}
+        </div>
+        <div class="weekly-plan-item-controls">
+          <span class="weekly-plan-item-price">${this.escapeHtml(priceText)}</span>
+          <input type="number" class="weekly-plan-qty-input" min="1" step="any" value="${this.escapeHtml(String(item.quantity))}" aria-label="Quantity for ${this.escapeHtml(item.name)}">
+          <button type="button" class="btn btn-ghost btn-sm weekly-plan-remove-btn" aria-label="${this.escapeHtml(translate('weeklyPlanRemoveBtn', lang))}: ${this.escapeHtml(item.name)}">${this.escapeHtml(translate('weeklyPlanRemoveBtn', lang))}</button>
+        </div>
+      `;
+
+      const checkbox = row.querySelector('.weekly-plan-item-check');
+      if (checkbox) {
+        checkbox.checked = Boolean(item.included);
+        checkbox.addEventListener('change', () => {
+          this.app?.toggleWeeklyPlanItem?.(item.id, checkbox.checked);
+        });
+      }
+
+      const qtyInput = row.querySelector('.weekly-plan-qty-input');
+      qtyInput?.addEventListener('change', () => {
+        const parsed = Number(qtyInput.value);
+        if (!Number.isFinite(parsed) || parsed < 1) {
+          qtyInput.value = String(item.quantity);
+          this.showToast('Quantity must be at least 1.', 'warning');
+          return;
+        }
+        this.app?.updateWeeklyPlanItemQuantity?.(item.id, parsed);
+      });
+
+      row.querySelectorAll('.weekly-plan-swap-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.app?.swapWeeklyPlanItem?.(item.id, btn.dataset.productId);
+        });
+      });
+
+      row.querySelector('.weekly-plan-remove-btn')?.addEventListener('click', () => {
+        this.app?.removeWeeklyPlanItem?.(item.id);
+      });
+
+      listEl.appendChild(row);
+    }
+
+    if (approveBtn) {
+      approveBtn.disabled = plan.includedCount === 0;
     }
   }
 }
