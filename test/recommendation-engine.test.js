@@ -1172,4 +1172,188 @@ describe('RecommendationEngine', () => {
       else global.document = prevDoc;
     }
   });
+
+  it('compares products with unit-price normalization, dimension safety, and missing/unparseable price handling', async () => {
+    const { ProductCatalog } = await import('../public/js/product-catalog.js');
+    const richCatalog = new ProductCatalog();
+    richCatalog.products = [
+      { id: 1, name: 'Milk', brand: 'Amul', category: 'Dairy', size: '1L', price: 3.49, keywords: ['milk', 'dairy'], substitutes: ['Almond Milk', 'Oat Milk'] },
+      { id: 2, name: 'Almond Milk', brand: 'Silk', category: 'Dairy', size: '1L', price: 4.99, keywords: ['almond milk', 'vegan'], substitutes: ['Milk'] },
+      { id: 4, name: 'Oat Milk', brand: 'Oatly', category: 'Dairy', size: '1L', price: 4.49, keywords: ['oat milk'], substitutes: ['Milk'] },
+      { id: 10, name: 'Apples', brand: 'Local', category: 'Produce', size: '1kg', price: 2.99, keywords: ['apples', 'fruit'] },
+      { id: 11, name: 'Organic Apples', brand: 'Organic India', category: 'Produce', size: '1kg', price: 4.99, keywords: ['organic', 'apples', 'organic apples'] },
+      { id: 16, name: 'Tomatoes', brand: 'Local', category: 'Produce', size: '1kg', price: 2.49, keywords: ['tomatoes'] },
+      { id: 17, name: 'Cherry Tomatoes', brand: 'Greenhouse', category: 'Produce', size: '250g', price: 3.49, keywords: ['cherry tomatoes'] },
+      { id: 27, name: 'Coffee', brand: 'Nescafe', category: 'Beverages', size: '100g', price: 4.99, keywords: ['coffee'] },
+      { id: 28, name: 'Tea', brand: 'Tata', category: 'Beverages', size: '100 bags', price: 2.99, keywords: ['tea'] },
+      { id: 99, name: 'Mystery Spice', brand: 'Local', category: 'Pantry', size: '50g', price: 0, keywords: ['mystery spice'] }
+    ];
+
+    const cmpEngine = new RecommendationEngine({ getAll: () => [] }, richCatalog);
+
+    // 1. Compatible mass dimension with different pack sizes:
+    // Tomatoes ($2.49 / 1kg = $2.49/kg) vs Cherry Tomatoes ($3.49 / 250g = $13.96/kg)
+    const tomVsCherry = cmpEngine.compareProducts(['tomatoes', 'cherry tomatoes']);
+    assert.equal(tomVsCherry.status, 'ok');
+    assert.equal(tomVsCherry.mode, 'pair');
+    assert.equal(tomVsCherry.packComparison.comparable, true);
+    assert.equal(tomVsCherry.packComparison.cheaperName, 'Tomatoes');
+    assert.equal(tomVsCherry.unitComparison.comparable, true);
+    assert.equal(tomVsCherry.unitComparison.dim, 'mass');
+    assert.equal(tomVsCherry.unitComparison.unitLabel, 'kg');
+    assert.equal(tomVsCherry.unitComparison.cheaperName, 'Tomatoes');
+    assert.equal(tomVsCherry.unitComparison.savingsPct, 82.2);
+
+    // 2. Incompatible dimensions (mass 1kg vs vol 1L): pack comparison only, unit comparison omitted
+    const applesVsMilk = cmpEngine.compareProducts(['apples', 'milk']);
+    assert.equal(applesVsMilk.status, 'ok');
+    assert.equal(applesVsMilk.packComparison.comparable, true);
+    assert.equal(applesVsMilk.packComparison.cheaperName, 'Apples');
+    assert.equal(applesVsMilk.unitComparison.comparable, false);
+    assert.ok(applesVsMilk.unitComparison.reason.includes('Incompatible unit dimensions'));
+
+    // 3. Unparseable pack size (Coffee 100g vs Tea 100 bags): pack comparison only
+    const coffeeVsTea = cmpEngine.compareProducts(['coffee', 'tea']);
+    assert.equal(coffeeVsTea.status, 'ok');
+    assert.equal(coffeeVsTea.packComparison.comparable, true);
+    assert.equal(coffeeVsTea.packComparison.cheaperName, 'Tea');
+    assert.equal(coffeeVsTea.unitComparison.comparable, false);
+    assert.ok(coffeeVsTea.unitComparison.reason.includes('Pack size cannot be normalized'));
+
+    // 4. Non-positive price omits price comparisons cleanly
+    const mysteryVsMilk = cmpEngine.compareProducts(['mystery spice', 'milk']);
+    assert.equal(mysteryVsMilk.status, 'ok');
+    assert.equal(mysteryVsMilk.packComparison.comparable, false);
+    assert.equal(mysteryVsMilk.unitComparison.comparable, false);
+
+    // 5. Grounded attributes: organic only when keyword includes organic, no ungrounded claims
+    const applesCompare = cmpEngine.compareProducts(['apples', 'organic apples']);
+    assert.equal(applesCompare.items[0].isOrganic, false);
+    assert.equal(applesCompare.items[1].isOrganic, true);
+  });
+
+  it('detects ambiguous, unknown, same-product, and single-product substitute comparisons with grounded history and budget fit', async () => {
+    const { ProductCatalog } = await import('../public/js/product-catalog.js');
+    const richCatalog = new ProductCatalog();
+    richCatalog.products = [
+      { id: 1, name: 'Milk', brand: 'Amul', category: 'Dairy', size: '1L', price: 3.49, keywords: ['milk'], substitutes: ['Almond Milk', 'Oat Milk'] },
+      { id: 2, name: 'Almond Milk', brand: 'Silk', category: 'Dairy', size: '1L', price: 4.99, keywords: ['almond milk'], substitutes: ['Milk'] },
+      { id: 4, name: 'Oat Milk', brand: 'Oatly', category: 'Dairy', size: '1L', price: 4.49, keywords: ['oat milk'], substitutes: ['Milk'] },
+      { id: 10, name: 'Apples', brand: 'Local', category: 'Produce', size: '1kg', price: 2.99, keywords: ['apples'] },
+      { id: 11, name: 'Organic Apples', brand: 'Organic India', category: 'Produce', size: '1kg', price: 4.99, keywords: ['organic', 'apples'] }
+    ];
+
+    const list = [{ id: 'l1', name: 'Bread', category: 'Bakery', quantity: 1, unit: 'loaf', productId: null, completed: false }];
+    const cmpEngine = new RecommendationEngine({ getAll: () => list }, richCatalog);
+    cmpEngine.setBudgetCap(4.0, 'USD');
+
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    cmpEngine.history = [
+      { id: 'h1', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 10 * dayMs, basketId: 'b1', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+      { id: 'h2', productId: 1, name: 'Milk', category: 'Dairy', quantity: 2, timestamp: now - 10 * dayMs + 500, basketId: 'b1', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now },
+      { id: 'h3', productId: 1, name: 'Milk', category: 'Dairy', quantity: 1, timestamp: now - 3 * dayMs, basketId: 'b2', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now }
+    ];
+
+    // Single-product substitute comparison + grounded purchaseHistory + budgetFit
+    const single = cmpEngine.compareProducts(['milk'], { now });
+    assert.equal(single.status, 'ok');
+    assert.equal(single.mode, 'substitutes');
+    assert.deepEqual(single.items.map(i => i.name), ['Milk', 'Almond Milk', 'Oat Milk']);
+    assert.equal(single.items[0].purchaseHistory.purchaseOccasions, 2);
+    assert.equal(single.items[0].purchaseHistory.totalPurchases, 3);
+    assert.equal(single.items[0].budgetFit.fits, true);
+    assert.equal(single.items[1].budgetFit.fits, false);
+
+    // Ambiguous query (multiple close Tea matches)
+    richCatalog.products.push(
+      { id: 50, name: 'Green Tea', brand: 'Lipton', category: 'Beverages', size: '25 bags', price: 3.29, keywords: ['green tea'] },
+      { id: 51, name: 'Black Tea', brand: 'Tetley', category: 'Beverages', size: '25 bags', price: 2.99, keywords: ['black tea'] }
+    );
+    const ambiguous = cmpEngine.compareProducts(['tea', 'milk']);
+    assert.equal(ambiguous.status, 'ambiguous');
+    assert.ok(ambiguous.message.includes('matches multiple products'));
+
+    // Unknown product
+    const unknown = cmpEngine.compareProducts(['unicorn cheese', 'milk']);
+    assert.equal(unknown.status, 'unknown');
+    assert.ok(unknown.message.includes('Could not find'));
+
+    // Same product
+    const same = cmpEngine.compareProducts(['milk', 'milk']);
+    assert.equal(same.status, 'same_product');
+
+    // No substitutes (isolated category with no substitutes)
+    richCatalog.products.push(
+      { id: 60, name: 'Saffron', brand: 'SpiceCo', category: 'Spices', size: '5g', price: 14.99, keywords: ['saffron'] }
+    );
+    const noSubs = cmpEngine.compareProducts(['saffron']);
+    assert.equal(noSubs.status, 'no_substitutes');
+  });
+
+  it('App comparison command routing handles natural-language queries without intercepting normal list commands', async () => {
+    const prevDoc = global.document;
+    global.document = { addEventListener: () => {} };
+    try {
+      const { App } = await import('../public/js/app.js');
+      const list = [];
+      const spoken = [];
+      let renderedComparison = null;
+      const mockApp = {
+        shoppingList: {
+          getAll: () => list,
+          add(item) {
+            list.push(item);
+            return item;
+          }
+        },
+        productCatalog: catalog,
+        recommendationEngine: engine,
+        ui: {
+          formatPrice: usd => `$${Number(usd).toFixed(2)}`,
+          render() {},
+          renderComparison(comp) { renderedComparison = comp; },
+          hideComparison() { renderedComparison = null; },
+          showToast() {}
+        },
+        speak(msg) { spoken.push(msg); },
+        clearCompleted() {},
+        clearList() {},
+        _parseComparisonCommand: App.prototype._parseComparisonCommand,
+        _formatComparisonSpokenSummary: App.prototype._formatComparisonSpokenSummary
+      };
+
+      // Parse all supported comparison phrasings
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, 'compare milk and almond milk'), ['milk', 'almond milk']);
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, 'milk vs almond milk'), ['milk', 'almond milk']);
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, 'which is cheaper, milk or almond milk?'), ['milk', 'almond milk']);
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, 'is milk cheaper than almond milk?'), ['milk', 'almond milk']);
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, "what's the difference between milk and almond milk"), ['milk', 'almond milk']);
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, 'alternatives to milk'), ['milk']);
+      assert.deepEqual(App.prototype._parseComparisonCommand.call(mockApp, 'compare milk'), ['milk']);
+
+      // Unrelated "or" commands must NOT be intercepted
+      assert.equal(App.prototype._parseComparisonCommand.call(mockApp, 'add milk or bread'), null);
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'add milk or bread'), false);
+
+      // End-to-end meta command renders comparison and speaks summary
+      assert.equal(App.prototype.handleMetaCommand.call(mockApp, 'which is cheaper, milk or almond milk?'), true);
+      assert.equal(renderedComparison.status, 'ok');
+      assert.ok(spoken.at(-1).includes('Milk'));
+      assert.ok(spoken.at(-1).includes('30.1%'));
+
+      // Explicit Add prevents duplicates and records zero purchase history
+      const historyBefore = engine.history.length;
+      assert.equal(App.prototype.addComparisonProduct.call(mockApp, catalog.products[0]), true);
+      assert.equal(App.prototype.addComparisonProduct.call(mockApp, catalog.products[0]), false);
+      assert.equal(list.length, 1);
+      assert.equal(engine.history.length, historyBefore);
+
+      App.prototype.closeComparison.call(mockApp);
+      assert.equal(renderedComparison, null);
+    } finally {
+      if (prevDoc === undefined) delete global.document;
+      else global.document = prevDoc;
+    }
+  });
 });

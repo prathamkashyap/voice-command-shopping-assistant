@@ -1915,4 +1915,467 @@ export class RecommendationEngine {
     this.saveReminderState();
     return true;
   }
+
+  _cleanComparisonQuery(rawQuery) {
+    return String(rawQuery || '')
+      .toLowerCase()
+      .replace(/[?!.,]+$/g, '')
+      .replace(/^(?:a|an|the|some)\s+/i, '')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  _resolveProductForComparison(rawQuery) {
+    const cleaned = this._cleanComparisonQuery(rawQuery);
+    if (!cleaned) {
+      return { status: 'unknown', query: String(rawQuery || '').trim(), candidates: [] };
+    }
+
+    const products = typeof this.productCatalog?.getAll === 'function'
+      ? this.productCatalog.getAll()
+      : (Array.isArray(this.productCatalog?.products) ? this.productCatalog.products : []);
+    if (!products.length) {
+      return { status: 'unknown', query: String(rawQuery || '').trim(), candidates: [] };
+    }
+
+    // 1. Exact name or ID match
+    const exactNameMatch = products.find(p => normalizeProductName(p.name) === cleaned || String(p.id) === cleaned);
+    if (exactNameMatch) {
+      return { status: 'matched', matchType: 'exact', query: String(rawQuery || '').trim(), product: exactNameMatch };
+    }
+
+    // 2. Exact keyword match (only unambiguous if single match)
+    const exactKeywordMatches = products.filter(p =>
+      Array.isArray(p.keywords) && p.keywords.some(k => normalizeProductName(k) === cleaned)
+    );
+    if (exactKeywordMatches.length === 1) {
+      return { status: 'matched', matchType: 'exact_keyword', query: String(rawQuery || '').trim(), product: exactKeywordMatches[0] };
+    }
+    if (exactKeywordMatches.length > 1) {
+      return {
+        status: 'ambiguous',
+        query: String(rawQuery || '').trim(),
+        candidates: exactKeywordMatches.slice(0, 4)
+      };
+    }
+
+    // 3. Token & substring confidence scoring
+    const queryTokens = cleaned.split(' ').filter(Boolean);
+    const scored = [];
+
+    for (const product of products) {
+      const nameNorm = normalizeProductName(product.name);
+      const nameTokens = nameNorm.split(' ').filter(Boolean);
+      const keywords = Array.isArray(product.keywords) ? product.keywords.map(k => normalizeProductName(k)) : [];
+      let score = 0;
+
+      if (nameNorm.includes(cleaned)) {
+        score += 12 + (cleaned.length / Math.max(1, nameNorm.length)) * 8;
+      } else if (cleaned.includes(nameNorm)) {
+        score += 10 + (nameNorm.length / Math.max(1, cleaned.length)) * 6;
+      }
+
+      const matchingTokens = queryTokens.filter(t => nameTokens.includes(t));
+      if (matchingTokens.length > 0) {
+        score += (matchingTokens.length / Math.max(queryTokens.length, nameTokens.length)) * 10;
+      }
+
+      for (const kw of keywords) {
+        if (kw.includes(cleaned) || cleaned.includes(kw)) {
+          score += 5;
+          break;
+        }
+      }
+
+      if (score >= 8) {
+        scored.push({ product, score });
+      }
+    }
+
+    if (scored.length === 0) {
+      return { status: 'unknown', query: String(rawQuery || '').trim(), candidates: [] };
+    }
+
+    scored.sort((a, b) => (b.score - a.score) || a.product.name.localeCompare(b.product.name));
+    const top = scored[0];
+    const second = scored[1];
+
+    if (second && (top.score - second.score) <= 2.5) {
+      const closeCandidates = scored
+        .filter(entry => (top.score - entry.score) <= 3.5)
+        .slice(0, 4)
+        .map(entry => entry.product);
+      return {
+        status: 'ambiguous',
+        query: String(rawQuery || '').trim(),
+        candidates: closeCandidates
+      };
+    }
+
+    return {
+      status: 'matched',
+      matchType: 'approximate',
+      query: String(rawQuery || '').trim(),
+      product: top.product
+    };
+  }
+
+  _computeNormalizedUnitPrice(product) {
+    const price = typeof product?.price === 'number' && Number.isFinite(product.price) && product.price > 0
+      ? product.price
+      : null;
+    if (price === null) {
+      return { comparable: false, unitPriceUsd: null, unitLabel: null, dim: null, reason: 'Price unavailable' };
+    }
+
+    const parseMeasure = this.productCatalog?.parseMeasure?.bind(this.productCatalog);
+    if (typeof parseMeasure !== 'function') {
+      return { comparable: false, unitPriceUsd: null, unitLabel: null, dim: null, reason: 'Pack size parser unavailable' };
+    }
+
+    const measure = parseMeasure(product?.size);
+    if (!measure || !Number.isFinite(measure.value) || measure.value <= 0) {
+      return {
+        comparable: false,
+        unitPriceUsd: null,
+        unitLabel: null,
+        dim: null,
+        reason: 'Pack size cannot be normalized to a standard unit'
+      };
+    }
+
+    if (measure.dim === 'mass') {
+      return {
+        comparable: true,
+        unitPriceUsd: roundTo((price / measure.value) * 1000, 4),
+        unitLabel: 'kg',
+        dim: 'mass',
+        reason: null
+      };
+    }
+    if (measure.dim === 'vol') {
+      return {
+        comparable: true,
+        unitPriceUsd: roundTo((price / measure.value) * 1000, 4),
+        unitLabel: 'L',
+        dim: 'vol',
+        reason: null
+      };
+    }
+    if (measure.dim === 'count') {
+      return {
+        comparable: true,
+        unitPriceUsd: roundTo(price / measure.value, 4),
+        unitLabel: 'pc',
+        dim: 'count',
+        reason: null
+      };
+    }
+
+    return {
+      comparable: false,
+      unitPriceUsd: null,
+      unitLabel: null,
+      dim: null,
+      reason: 'Unsupported unit dimension'
+    };
+  }
+
+  _buildComparisonItem(product, { now = Date.now(), budgetSummary = null, remainingBudgetUsd = null } = {}) {
+    const priceUsd = typeof product?.price === 'number' && Number.isFinite(product.price) && product.price > 0
+      ? roundTo(product.price, 2)
+      : null;
+    const unitInfo = this._computeNormalizedUnitPrice(product);
+    const deal = typeof this.productCatalog?.getDeal === 'function'
+      ? (this.productCatalog.getDeal(product) || null)
+      : null;
+    const isOrganic = Array.isArray(product?.keywords) &&
+      product.keywords.some(k => String(k).toLowerCase().includes('organic'));
+
+    const stats = this.getProductPurchaseStats({ productId: product.id, name: product.name }, { now });
+    const purchaseHistory = stats && stats.purchaseOccasions > 0
+      ? {
+          purchaseOccasions: stats.purchaseOccasions,
+          totalPurchases: stats.totalPurchases,
+          lastPurchasedAt: stats.lastPurchasedAt,
+          medianIntervalDays: stats.medianIntervalDays,
+          confidence: stats.confidence
+        }
+      : null;
+
+    let budgetFit = null;
+    if (budgetSummary && budgetSummary.rawBudgetCapUsd !== null && remainingBudgetUsd !== null) {
+      if (priceUsd === null) {
+        budgetFit = {
+          status: 'unpriced',
+          fits: null,
+          remainingAfterAddUsd: null,
+          note: 'No valid price available for budget check'
+        };
+      } else {
+        const fits = remainingBudgetUsd >= priceUsd;
+        budgetFit = {
+          status: fits ? 'fits' : 'exceeds',
+          fits,
+          remainingAfterAddUsd: roundTo(remainingBudgetUsd - priceUsd, 2),
+          note: fits ? 'Fits remaining budget' : 'Exceeds remaining budget'
+        };
+      }
+    }
+
+    return {
+      product,
+      id: product.id,
+      name: product.name,
+      brand: product.brand || null,
+      category: product.category || null,
+      size: product.size || null,
+      priceUsd,
+      unitPriceUsd: unitInfo.unitPriceUsd,
+      unitLabel: unitInfo.unitLabel,
+      unitDim: unitInfo.dim,
+      unitParseReason: unitInfo.reason,
+      isOrganic,
+      deal,
+      purchaseHistory,
+      budgetFit,
+      onCurrentList: this._isItemOnCurrentList({ productId: product.id, name: product.name })
+    };
+  }
+
+  _compareTwoItems(itemA, itemB) {
+    let packComparison = {
+      comparable: false,
+      cheaperProductId: null,
+      cheaperName: null,
+      isTie: false,
+      savingsUsd: null,
+      savingsPct: null,
+      reason: 'One or both products lack a valid positive price'
+    };
+
+    if (itemA.priceUsd !== null && itemB.priceUsd !== null) {
+      const diff = roundTo(Math.abs(itemA.priceUsd - itemB.priceUsd), 2);
+      if (diff === 0) {
+        packComparison = {
+          comparable: true,
+          cheaperProductId: null,
+          cheaperName: null,
+          isTie: true,
+          savingsUsd: 0,
+          savingsPct: 0,
+          reason: null
+        };
+      } else {
+        const cheaper = itemA.priceUsd < itemB.priceUsd ? itemA : itemB;
+        const pricier = itemA.priceUsd < itemB.priceUsd ? itemB : itemA;
+        packComparison = {
+          comparable: true,
+          cheaperProductId: cheaper.id,
+          cheaperName: cheaper.name,
+          isTie: false,
+          savingsUsd: diff,
+          savingsPct: roundTo((diff / pricier.priceUsd) * 100, 1),
+          reason: null
+        };
+      }
+    }
+
+    let unitComparison = {
+      comparable: false,
+      dim: null,
+      unitLabel: null,
+      cheaperProductId: null,
+      cheaperName: null,
+      isTie: false,
+      savingsPerUnitUsd: null,
+      savingsPct: null,
+      reason: null
+    };
+
+    if (itemA.priceUsd === null || itemB.priceUsd === null) {
+      unitComparison.reason = 'Price unavailable for one or both products';
+    } else if (!itemA.unitDim || !itemB.unitDim) {
+      unitComparison.reason = 'Pack size cannot be normalized to a standard unit — comparing pack price only.';
+    } else if (itemA.unitDim !== itemB.unitDim) {
+      unitComparison.reason = `Incompatible unit dimensions (${itemA.unitDim} vs ${itemB.unitDim}) — comparing pack price only.`;
+    } else {
+      const diffUnit = Math.abs(itemA.unitPriceUsd - itemB.unitPriceUsd);
+      if (diffUnit < 0.0001) {
+        unitComparison = {
+          comparable: true,
+          dim: itemA.unitDim,
+          unitLabel: itemA.unitLabel,
+          cheaperProductId: null,
+          cheaperName: null,
+          isTie: true,
+          savingsPerUnitUsd: 0,
+          savingsPct: 0,
+          reason: null
+        };
+      } else {
+        const cheaper = itemA.unitPriceUsd < itemB.unitPriceUsd ? itemA : itemB;
+        const pricier = itemA.unitPriceUsd < itemB.unitPriceUsd ? itemB : itemA;
+        unitComparison = {
+          comparable: true,
+          dim: itemA.unitDim,
+          unitLabel: itemA.unitLabel,
+          cheaperProductId: cheaper.id,
+          cheaperName: cheaper.name,
+          isTie: false,
+          savingsPerUnitUsd: roundTo(diffUnit, 2),
+          savingsPct: roundTo((diffUnit / pricier.unitPriceUsd) * 100, 1),
+          reason: null
+        };
+      }
+    }
+
+    return { packComparison, unitComparison };
+  }
+
+  compareProducts(queries, { now = Date.now(), maxSubstitutes = 3 } = {}) {
+    const queryList = Array.isArray(queries)
+      ? queries.map(q => String(q || '').trim()).filter(Boolean)
+      : [String(queries || '').trim()].filter(Boolean);
+
+    if (queryList.length === 0) {
+      return {
+        status: 'unknown',
+        mode: 'none',
+        items: [],
+        message: 'Please specify one or two products to compare.'
+      };
+    }
+
+    const capUsd = this.getBudgetCapUsd();
+    const budgetSummary = capUsd !== null ? this.getBudgetSummary({ budgetCapUsd: capUsd }) : null;
+    const remainingBudgetUsd = budgetSummary && capUsd !== null
+      ? roundTo(capUsd - budgetSummary.estimatedTotalUsd, 2)
+      : null;
+
+    if (queryList.length === 1) {
+      const resolved = this._resolveProductForComparison(queryList[0]);
+      if (resolved.status !== 'matched') {
+        const candidateNames = (resolved.candidates || []).map(c => c.name);
+        return {
+          status: resolved.status,
+          mode: 'single',
+          queries: queryList,
+          unresolved: [resolved],
+          items: [],
+          message: resolved.status === 'ambiguous'
+            ? `"${resolved.query}" matches multiple products: ${candidateNames.join(', ')}. Please be more specific.`
+            : `Could not find "${resolved.query}" in the product catalog.`
+        };
+      }
+
+      const rawSubstitutes = typeof this.productCatalog?.getSubstitutes === 'function'
+        ? (this.productCatalog.getSubstitutes(resolved.product.name) || [])
+        : [];
+      const substitutes = rawSubstitutes.slice(0, Math.max(0, maxSubstitutes));
+
+      if (substitutes.length === 0) {
+        const singleItem = this._buildComparisonItem(resolved.product, { now, budgetSummary, remainingBudgetUsd });
+        return {
+          status: 'no_substitutes',
+          mode: 'single',
+          queries: queryList,
+          items: [singleItem],
+          message: `No catalog alternatives found for ${resolved.product.name}.`
+        };
+      }
+
+      const products = [resolved.product, ...substitutes];
+      const items = products.map(p => this._buildComparisonItem(p, { now, budgetSummary, remainingBudgetUsd }));
+      const primary = items[0];
+      const bestUnitCandidate = items
+        .filter(i => i.unitDim && i.unitDim === primary.unitDim && i.unitPriceUsd !== null)
+        .sort((a, b) => a.unitPriceUsd - b.unitPriceUsd)[0] || null;
+      const bestPackCandidate = items
+        .filter(i => i.priceUsd !== null)
+        .sort((a, b) => a.priceUsd - b.priceUsd)[0] || null;
+
+      let summary = `Comparing ${primary.name} with ${substitutes.map(s => s.name).join(', ')}.`;
+      if (bestUnitCandidate && bestUnitCandidate.id !== primary.id) {
+        const pct = roundTo(((primary.unitPriceUsd - bestUnitCandidate.unitPriceUsd) / primary.unitPriceUsd) * 100, 1);
+        if (pct > 0) {
+          summary = `${bestUnitCandidate.name} has the lowest unit price among alternatives (${pct}% less per ${bestUnitCandidate.unitLabel} than ${primary.name}).`;
+        }
+      } else if (bestPackCandidate && bestPackCandidate.id === primary.id && items.filter(i => i.priceUsd !== null).length > 1) {
+        summary = `${primary.name} has the lowest pack price among these options.`;
+      }
+
+      return {
+        status: 'ok',
+        mode: 'substitutes',
+        queries: queryList,
+        primaryProductId: primary.id,
+        items,
+        packComparison: null,
+        unitComparison: null,
+        summary
+      };
+    }
+
+    const resA = this._resolveProductForComparison(queryList[0]);
+    const resB = this._resolveProductForComparison(queryList[1]);
+    const unresolved = [resA, resB].filter(r => r.status !== 'matched');
+
+    if (unresolved.length > 0) {
+      const firstIssue = unresolved[0];
+      const candidateNames = (firstIssue.candidates || []).map(c => c.name);
+      return {
+        status: firstIssue.status,
+        mode: 'pair',
+        queries: queryList,
+        unresolved,
+        items: [],
+        message: firstIssue.status === 'ambiguous'
+          ? `"${firstIssue.query}" matches multiple products: ${candidateNames.join(', ')}. Please be more specific.`
+          : `Could not find "${firstIssue.query}" in the product catalog.`
+      };
+    }
+
+    if (resA.product.id === resB.product.id) {
+      const item = this._buildComparisonItem(resA.product, { now, budgetSummary, remainingBudgetUsd });
+      return {
+        status: 'same_product',
+        mode: 'pair',
+        queries: queryList,
+        items: [item],
+        message: `Both "${queryList[0]}" and "${queryList[1]}" matched ${resA.product.name}.`
+      };
+    }
+
+    const itemA = this._buildComparisonItem(resA.product, { now, budgetSummary, remainingBudgetUsd });
+    const itemB = this._buildComparisonItem(resB.product, { now, budgetSummary, remainingBudgetUsd });
+    const { packComparison, unitComparison } = this._compareTwoItems(itemA, itemB);
+
+    let summary;
+    if (!packComparison.comparable) {
+      summary = `Comparing ${itemA.name} and ${itemB.name}. Price comparison is unavailable because one or both items lack a valid price.`;
+    } else if (unitComparison.comparable) {
+      if (unitComparison.isTie) {
+        summary = `${itemA.name} and ${itemB.name} have the same normalized unit price per ${unitComparison.unitLabel}.`;
+      } else {
+        const other = unitComparison.cheaperProductId === itemA.id ? itemB : itemA;
+        summary = `${unitComparison.cheaperName} is ${unitComparison.savingsPct}% cheaper per ${unitComparison.unitLabel} than ${other.name}.`;
+      }
+    } else if (packComparison.isTie) {
+      summary = `${itemA.name} and ${itemB.name} have the same pack price. ${unitComparison.reason}`;
+    } else {
+      const other = packComparison.cheaperProductId === itemA.id ? itemB : itemA;
+      summary = `${packComparison.cheaperName} has a ${packComparison.savingsPct}% lower pack price than ${other.name}. ${unitComparison.reason}`;
+    }
+
+    return {
+      status: 'ok',
+      mode: 'pair',
+      queries: queryList,
+      items: [itemA, itemB],
+      packComparison,
+      unitComparison,
+      summary
+    };
+  }
 }

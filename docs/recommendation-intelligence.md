@@ -135,3 +135,19 @@ Stage 5 adds currency-safe budget tracking, transparent unpriced-item disclosure
 
 - **Studio & Budget Insights (`#budgetUnpricedNote`, `#budgetSwapsSection`, `#pageBudget`):** Displays remaining/completed totals, unpriced-item caveats, accurate unit-scaled category spend, and explicit `Swap` buttons with Undo toasts.
 - **Voice meta-commands (`App.handleMetaCommand`):** Supports `"what's my total / budget"` (formatted in the active currency with unpriced caveats) and `"how can I save / budget swaps / cheaper alternatives"` (advisory only, never auto-mutating the list).
+
+## 10. Natural-Language Product Comparisons (M2 Stage 6)
+
+Stage 6 adds deterministic, grounded side-by-side product comparisons via voice or text commands without modifying `IntentSchema`, Cloud Functions, or Firestore collections/rules.
+
+### Comparison Resolution & Grounding (`RecommendationEngine.compareProducts`)
+
+- **Command routing:** `App.handleMetaCommand()` + `_parseComparisonCommand()` intercept comparison phrasings (`"compare X and Y"`, `"X vs Y"`, `"which is cheaper, X or Y"`, `"is X cheaper than Y"`, `"difference between X and Y"`, `"alternatives to X"`, `"compare X"`) before `HybridIntentParser.parse()` so `"or"` does not trigger parser ambiguity errors and unrelated `"add milk or bread"` commands remain untouched.
+- **Ambiguity & unknown handling:** `_resolveProductForComparison()` distinguishes exact matches, ambiguous multi-candidate matches (`status: 'ambiguous'`), unknown items (`status: 'unknown'`), same-product pairs (`status: 'same_product'`), and single-product substitute comparisons (`mode: 'substitutes'`).
+- **Dimension-safe unit normalization:** Uses `ProductCatalog.parseMeasure()` to compute normalized per-kg (`mass`), per-L (`vol`), or per-pc (`count`) prices only when both products share the same dimension and have finite positive prices (`> 0`). Incompatible dimensions or unparseable pack sizes (e.g., `100 bags`) fall back transparently to pack-price-only comparison.
+- **Grounded attributes only:** Displays only catalog brand, category, pack size, organic status (only when `keywords` includes `'organic'`), active deals (`getDeal()`), verified purchase history (`purchaseOccasions` vs `totalPurchases`), and budget fit when a cap is active.
+
+### UI & Explicit User Control (`#comparisonSection`)
+
+- **`UI.renderComparison()` / `hideComparison()`:** Renders side-by-side cards with pack price, normalized unit price, factual savings percentage against the pricier item, and currency-reactive re-rendering when `setCurrency()` runs.
+- **Explicit actions:** `Add to list` (`App.addComparisonProduct()`) prevents duplicates and never records a purchase event; `Close` (`#closeComparison`) dismisses the panel.

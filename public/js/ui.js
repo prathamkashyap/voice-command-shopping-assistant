@@ -11,6 +11,9 @@ export class UI {
     this.replenishmentListEl = document.getElementById('replenishmentList');
     this.suggestionsSectionEl = document.getElementById('suggestionsSection');
     this.suggestionsListEl = document.getElementById('suggestionsList');
+    this.comparisonSectionEl = document.getElementById('comparisonSection');
+    this.comparisonContentEl = document.getElementById('comparisonContent');
+    this.activeComparison = null;
     this.searchResultsSectionEl = document.getElementById('searchResultsSection');
     this.searchResultsEl = document.getElementById('searchResults');
     this.recognizedTextEl = document.getElementById('recognizedText');
@@ -137,6 +140,7 @@ export class UI {
     this.renderShoppingList();
     this.renderReplenishmentReminders();
     this.renderSuggestions();
+    if (this.activeComparison) this.renderComparison(this.activeComparison);
     this.renderCatalogPage();
     this.renderBudgetInsights();
     this.updateCartSummary();
@@ -563,6 +567,147 @@ export class UI {
   hideSearchResults() {
     if (this.searchResultsSectionEl) {
       this.searchResultsSectionEl.hidden = true;
+    }
+  }
+
+  renderComparison(comparison = this.activeComparison) {
+    if (!this.comparisonSectionEl || !this.comparisonContentEl) return;
+    if (!comparison) {
+      this.hideComparison();
+      return;
+    }
+
+    this.activeComparison = comparison;
+    this.comparisonSectionEl.hidden = false;
+    this.comparisonContentEl.innerHTML = '';
+
+    if (comparison.status !== 'ok') {
+      const notice = document.createElement('div');
+      notice.className = 'comparison-notice';
+      notice.textContent = comparison.message || 'Could not complete product comparison.';
+      this.comparisonContentEl.appendChild(notice);
+      return;
+    }
+
+    const summaryEl = document.createElement('div');
+    summaryEl.className = 'comparison-summary';
+    const summaryParts = [];
+    if (comparison.mode === 'pair' && comparison.items?.length === 2) {
+      const [a, b] = comparison.items;
+      const { packComparison, unitComparison } = comparison;
+      if (unitComparison?.comparable) {
+        if (unitComparison.isTie) {
+          summaryParts.push(`${a.name} and ${b.name} have the same unit price (${this.formatPrice(a.unitPriceUsd)} / ${unitComparison.unitLabel}).`);
+        } else {
+          const cheaper = unitComparison.cheaperProductId === a.id ? a : b;
+          const pricier = unitComparison.cheaperProductId === a.id ? b : a;
+          summaryParts.push(`${cheaper.name} is ${unitComparison.savingsPct}% cheaper per ${unitComparison.unitLabel} (${this.formatPrice(cheaper.unitPriceUsd)}/${unitComparison.unitLabel} vs ${this.formatPrice(pricier.unitPriceUsd)}/${unitComparison.unitLabel}).`);
+        }
+      } else if (packComparison?.comparable) {
+        if (packComparison.isTie) {
+          summaryParts.push(`${a.name} and ${b.name} have the same pack price (${this.formatPrice(a.priceUsd)}).`);
+        } else {
+          const cheaper = packComparison.cheaperProductId === a.id ? a : b;
+          const pricier = packComparison.cheaperProductId === a.id ? b : a;
+          summaryParts.push(`${cheaper.name} has a ${packComparison.savingsPct}% lower pack price (${this.formatPrice(cheaper.priceUsd)} vs ${this.formatPrice(pricier.priceUsd)}, saving ${this.formatPrice(packComparison.savingsUsd)}).`);
+        }
+        if (unitComparison?.reason) {
+          summaryParts.push(unitComparison.reason);
+        }
+      } else {
+        summaryParts.push(comparison.summary || `Comparing ${a.name} and ${b.name}.`);
+      }
+    } else {
+      summaryParts.push(comparison.summary || 'Product comparison');
+    }
+    summaryEl.textContent = summaryParts.join(' ');
+    this.comparisonContentEl.appendChild(summaryEl);
+
+    const currentItems = this.app?.shoppingList?.getAll?.() || [];
+    const grid = document.createElement('div');
+    grid.className = 'comparison-grid';
+
+    for (const item of comparison.items || []) {
+      const isOnList = currentItems.some(li =>
+        (item.id != null && li.productId != null && String(li.productId) === String(item.id)) ||
+        String(li.name || '').toLowerCase().trim() === String(item.name || '').toLowerCase().trim()
+      );
+      const isCheapestUnit = Boolean(comparison.unitComparison?.comparable && !comparison.unitComparison.isTie && comparison.unitComparison.cheaperProductId === item.id);
+      const isCheapestPack = Boolean(comparison.packComparison?.comparable && !comparison.packComparison.isTie && comparison.packComparison.cheaperProductId === item.id);
+
+      const card = document.createElement('div');
+      card.className = 'comparison-card';
+      card.dataset.productId = String(item.id ?? '');
+
+      const badges = [];
+      if (isCheapestUnit) {
+        badges.push('<span class="comparison-badge comparison-badge--value">Lowest unit price</span>');
+      } else if (isCheapestPack && !comparison.unitComparison?.comparable) {
+        badges.push('<span class="comparison-badge comparison-badge--value">Lowest pack price</span>');
+      }
+      if (item.isOrganic) {
+        badges.push('<span class="comparison-badge comparison-badge--organic">Organic</span>');
+      }
+      if (item.deal?.badge) {
+        badges.push(`<span class="comparison-badge comparison-badge--deal">${this.escapeHtml(item.deal.badge)}</span>`);
+      }
+
+      const priceHtml = item.priceUsd !== null
+        ? `<span class="comparison-pack-price">${this.escapeHtml(this.formatPrice(item.priceUsd))}</span>`
+        : '<span class="comparison-pack-price">Price unavailable</span>';
+      const unitHtml = item.unitPriceUsd !== null && item.unitLabel
+        ? `<span class="comparison-unit-price">${this.escapeHtml(this.formatPrice(item.unitPriceUsd))} / ${this.escapeHtml(item.unitLabel)}</span>`
+        : '';
+
+      const attrRows = [];
+      if (item.brand) attrRows.push(`<div><span>Brand</span><strong>${this.escapeHtml(item.brand)}</strong></div>`);
+      if (item.category) attrRows.push(`<div><span>Category</span><strong>${this.escapeHtml(item.category)}</strong></div>`);
+      if (item.size) attrRows.push(`<div><span>Pack size</span><strong>${this.escapeHtml(item.size)}</strong></div>`);
+      if (item.deal?.originalPrice) attrRows.push(`<div><span>Regular price</span><strong>${this.escapeHtml(this.formatPrice(item.deal.originalPrice))}</strong></div>`);
+      if (item.purchaseHistory) {
+        const { purchaseOccasions, totalPurchases } = item.purchaseHistory;
+        attrRows.push(`<div><span>Your history</span><strong>${purchaseOccasions} trip${purchaseOccasions === 1 ? '' : 's'} (${totalPurchases} purchase${totalPurchases === 1 ? '' : 's'})</strong></div>`);
+      }
+      if (item.budgetFit) {
+        attrRows.push(`<div><span>Budget fit</span><strong class="comparison-budget--${this.escapeHtml(item.budgetFit.status)}">${this.escapeHtml(item.budgetFit.note)}</strong></div>`);
+      }
+
+      card.innerHTML = `
+        <div class="comparison-card-head">
+          <div class="comparison-card-title">${this.escapeHtml(item.name)}</div>
+          ${badges.length ? `<div class="comparison-badges">${badges.join('')}</div>` : ''}
+        </div>
+        <div class="comparison-price-row">
+          ${priceHtml}
+          ${unitHtml}
+        </div>
+        <div class="comparison-attrs">${attrRows.join('')}</div>
+        <div class="comparison-card-actions">
+          <button type="button" class="btn ${isOnList ? 'btn-ghost' : 'btn-primary'} btn-sm comparison-add-btn" ${isOnList ? 'disabled' : ''}>
+            ${isOnList ? 'On list' : `${icon('plus', 'ui-icon--sm')}<span>Add to list</span>`}
+          </button>
+        </div>
+      `;
+
+      if (!isOnList) {
+        card.querySelector('.comparison-add-btn')?.addEventListener('click', () => {
+          this.app?.addComparisonProduct?.(item.product);
+        });
+      }
+      grid.appendChild(card);
+    }
+
+    this.comparisonContentEl.appendChild(grid);
+    this.comparisonSectionEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  hideComparison() {
+    this.activeComparison = null;
+    if (this.comparisonSectionEl) {
+      this.comparisonSectionEl.hidden = true;
+    }
+    if (this.comparisonContentEl) {
+      this.comparisonContentEl.innerHTML = '';
     }
   }
 

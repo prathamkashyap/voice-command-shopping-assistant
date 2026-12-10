@@ -205,6 +205,7 @@ class App {
     document.getElementById('clearList')?.addEventListener('click', () => this.clearList());
     document.getElementById('clearCompleted')?.addEventListener('click', () => this.clearCompleted());
     document.getElementById('closeSearch')?.addEventListener('click', () => this.ui.hideSearchResults());
+    document.getElementById('closeComparison')?.addEventListener('click', () => this.closeComparison());
     document.getElementById('language')?.addEventListener('change', (e) => {
       this.voiceRecognition.setLanguage(e.target.value);
       this.ui.applyLanguage(e.target.value);
@@ -565,7 +566,94 @@ class App {
       return true;
     }
 
+    const comparisonQueries = this._parseComparisonCommand(text);
+    if (comparisonQueries) {
+      const comparison = this.recommendationEngine.compareProducts(comparisonQueries);
+      this.ui.renderComparison?.(comparison);
+      if (comparison.status !== 'ok') {
+        say(comparison.message, 'warning');
+      } else {
+        say(this._formatComparisonSpokenSummary(comparison), 'info');
+      }
+      return true;
+    }
+
     return false;
+  }
+
+  _parseComparisonCommand(text) {
+    const cleaned = String(text || '')
+      .trim()
+      .replace(/[?!.]+$/g, '')
+      .replace(/\s+/g, ' ');
+    if (!cleaned) return null;
+
+    const stripPart = (part) => String(part || '').replace(/^[,;\s]+|[,;\s]+$/g, '').trim();
+
+    // 1. "which is cheaper, A or B" / "which is cheaper A or B"
+    let match = cleaned.match(/^which\s+(?:is|one\s+is)\s+(?:cheaper|better\s+value|less\s+expensive)[,:]?\s+(.+?)\s+or\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 2. "is A cheaper than B"
+    match = cleaned.match(/^is\s+(.+?)\s+cheaper\s+than\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 3. "what's the difference between A and B" / "difference between A and B"
+    match = cleaned.match(/^(?:what(?:'s|\s+is)\s+the\s+)?difference\s+between\s+(.+?)\s+and\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 4. "compare A vs/versus/with/to/and B"
+    match = cleaned.match(/^compare\s+(.+?)\s+(?:vs\.?|versus|with|to|and)\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 5. "A vs B" / "A vs. B" / "A versus B"
+    match = cleaned.match(/^(.+?)\s+(?:vs\.?|versus)\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1]), stripPart(match[2])].filter(Boolean);
+    }
+
+    // 6. Single-product alternatives: "alternatives to A" / "substitutes for A" / "compare alternatives to A"
+    match = cleaned.match(/^(?:compare\s+)?(?:alternatives?|substitutes?)\s+(?:to|for)\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1])].filter(Boolean);
+    }
+
+    // 7. Single-product compare: "compare A"
+    match = cleaned.match(/^compare\s+(.+)$/i);
+    if (match) {
+      return [stripPart(match[1])].filter(Boolean);
+    }
+
+    return null;
+  }
+
+  _formatComparisonSpokenSummary(comparison) {
+    if (!comparison || comparison.status !== 'ok') {
+      return comparison?.message || 'Comparison unavailable.';
+    }
+    if (comparison.mode === 'pair' && comparison.items?.length === 2) {
+      const [a, b] = comparison.items;
+      const { packComparison, unitComparison } = comparison;
+      if (unitComparison?.comparable && !unitComparison.isTie) {
+        const cheaper = unitComparison.cheaperProductId === a.id ? a : b;
+        const pricier = unitComparison.cheaperProductId === a.id ? b : a;
+        return `${cheaper.name} is ${unitComparison.savingsPct}% cheaper per ${unitComparison.unitLabel} (${this.ui.formatPrice(cheaper.unitPriceUsd)} vs ${this.ui.formatPrice(pricier.unitPriceUsd)}).`;
+      }
+      if (packComparison?.comparable && !packComparison.isTie) {
+        const cheaper = packComparison.cheaperProductId === a.id ? a : b;
+        const pricier = packComparison.cheaperProductId === a.id ? b : a;
+        return `${cheaper.name} has a ${packComparison.savingsPct}% lower pack price (${this.ui.formatPrice(cheaper.priceUsd)} vs ${this.ui.formatPrice(pricier.priceUsd)}).`;
+      }
+    }
+    return comparison.summary || 'Product comparison ready.';
   }
 
   async executeIntent(intent) {
@@ -804,6 +892,45 @@ class App {
     });
     this.speak(`Swapped ${previousItem.name} for ${updated.name}`);
     return true;
+  }
+
+  addComparisonProduct(product) {
+    if (!product?.name) return false;
+    const currentItems = this.shoppingList.getAll();
+    const targetName = String(product.name).toLowerCase().trim();
+    const alreadyOnList = currentItems.some(item =>
+      (product.id != null && item.productId != null && String(item.productId) === String(product.id)) ||
+      String(item.name || '').toLowerCase().trim() === targetName
+    );
+    if (alreadyOnList) {
+      this.ui.showToast(`${product.name} is already on your shopping list`, 'info');
+      return false;
+    }
+
+    const newItem = {
+      id: crypto.randomUUID(),
+      name: product.name,
+      category: product.category || this.productCatalog?.inferCategory?.(product.name) || 'Other',
+      quantity: 1,
+      unit: product.size || 'pcs',
+      productId: product.id,
+      completed: false
+    };
+    const result = this.shoppingList.add(newItem);
+    if (result === false) {
+      this.ui.showToast(`Could not add ${product.name} to your shopping list`, 'error');
+      return false;
+    }
+
+    this.ui.render();
+    const message = `Added ${product.name} to your shopping list`;
+    this.ui.showToast(message, 'success');
+    this.speak(message);
+    return true;
+  }
+
+  closeComparison() {
+    this.ui.hideComparison?.();
   }
 
   updateSuggestions() {

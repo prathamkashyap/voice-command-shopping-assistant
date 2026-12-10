@@ -2303,3 +2303,152 @@ body {
 .suggestion-budget-note--exceeds {
   color: var(--warning, #d97706);
 }
+
+/* ============ Stage 6 Product Comparison ============ */
+
+.comparison-section {
+  padding: 20px;
+}
+
+.comparison-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.comparison-summary {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-light);
+  border-left: 3px solid var(--primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.comparison-notice {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-light);
+  border-left: 3px solid var(--warning);
+  font-size: 0.8438rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.comparison-card {
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.comparison-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.comparison-card-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.comparison-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.comparison-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.comparison-badge--value {
+  background: var(--success-light);
+  color: var(--success);
+}
+
+.comparison-badge--organic {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.comparison-badge--deal {
+  background: var(--warning-light);
+  color: var(--warning);
+}
+
+.comparison-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.comparison-pack-price {
+  font-size: 1.125rem;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-unit-price {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-attrs {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.78rem;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.comparison-attrs > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.comparison-attrs > div strong {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+}
+
+.comparison-budget--fits {
+  color: var(--success) !important;
+}
+
+.comparison-budget--exceeds {
+  color: var(--warning) !important;
+}
+
+.comparison-card-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  justify-content: flex-end;
+}
