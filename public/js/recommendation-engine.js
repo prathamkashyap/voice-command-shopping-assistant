@@ -4,6 +4,18 @@ const DEFAULT_MAX_HISTORY = 50;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_WINDOW_DAYS = 30;
 const INCONSISTENCY_CV_THRESHOLD = 0.5;
+const DEFAULT_UNBASKETED_TRIP_GAP_MS = 2 * 60 * 60 * 1000;
+const DEFAULT_CROSS_DEVICE_WINDOW_MS = 30 * 60 * 1000;
+const DEFAULT_MIN_TOTAL_TRIPS = 3;
+const DEFAULT_MIN_PAIR_TRIPS = 2;
+const DEFAULT_MIN_CONFIDENCE = 0.35;
+const DEFAULT_MIN_LIFT = 1.2;
+
+function normalizeNonNegativeNumber(value, fallback) {
+  if (value === null || value === undefined || value === '') return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
 
 function makeId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -643,6 +655,429 @@ export class RecommendationEngine {
       .slice(0, Math.max(0, limit));
   }
 
+  getShoppingTrips({
+    windowDays = null,
+    now = Date.now(),
+    tripGapMs = DEFAULT_UNBASKETED_TRIP_GAP_MS,
+    crossDeviceWindowMs = DEFAULT_CROSS_DEVICE_WINDOW_MS
+  } = {}) {
+    const safeTripGapMs = normalizeNonNegativeNumber(tripGapMs, DEFAULT_UNBASKETED_TRIP_GAP_MS);
+    const safeCrossDeviceWindowMs = normalizeNonNegativeNumber(crossDeviceWindowMs, DEFAULT_CROSS_DEVICE_WINDOW_MS);
+    const safeWindowDays = windowDays !== null && windowDays !== undefined
+      ? normalizePositiveNumber(windowDays, null)
+      : null;
+    const cutoff = safeWindowDays !== null ? now - safeWindowDays * MS_PER_DAY : null;
+
+    const verified = this.getVerifiedPurchases()
+      .filter(entry => cutoff === null || entry.timestamp >= cutoff)
+      .sort((a, b) =>
+        (a.timestamp - b.timestamp) ||
+        String(a.id || '').localeCompare(String(b.id || '')) ||
+        String(a.name || '').localeCompare(String(b.name || ''))
+      );
+
+    if (verified.length === 0) return [];
+
+    const basketMap = new Map();
+    const unbasketedEvents = [];
+
+    for (const entry of verified) {
+      const basketId = typeof entry.basketId === 'string' ? entry.basketId.trim() : '';
+      if (basketId) {
+        if (!basketMap.has(basketId)) {
+          basketMap.set(basketId, {
+            basketId,
+            startTimestamp: entry.timestamp,
+            endTimestamp: entry.timestamp,
+            events: []
+          });
+        }
+        const cluster = basketMap.get(basketId);
+        cluster.startTimestamp = Math.min(cluster.startTimestamp, entry.timestamp);
+        cluster.endTimestamp = Math.max(cluster.endTimestamp, entry.timestamp);
+        cluster.events.push(entry);
+      } else {
+        unbasketedEvents.push(entry);
+      }
+    }
+
+    const sortedBasketClusters = [...basketMap.values()].sort((a, b) =>
+      (a.startTimestamp - b.startTimestamp) || a.basketId.localeCompare(b.basketId)
+    );
+
+    const basketTrips = [];
+    let activeBasketTrip = null;
+
+    for (const cluster of sortedBasketClusters) {
+      if (
+        activeBasketTrip &&
+        cluster.startTimestamp >= activeBasketTrip.anchorTimestamp &&
+        (cluster.startTimestamp - activeBasketTrip.anchorTimestamp) <= safeCrossDeviceWindowMs
+      ) {
+        activeBasketTrip.endTimestamp = Math.max(activeBasketTrip.endTimestamp, cluster.endTimestamp);
+        activeBasketTrip.basketIds.push(cluster.basketId);
+        activeBasketTrip.events.push(...cluster.events);
+      } else {
+        activeBasketTrip = {
+          anchorTimestamp: cluster.startTimestamp,
+          startTimestamp: cluster.startTimestamp,
+          endTimestamp: cluster.endTimestamp,
+          basketIds: [cluster.basketId],
+          hasUnbasketed: false,
+          events: [...cluster.events]
+        };
+        basketTrips.push(activeBasketTrip);
+      }
+    }
+
+    // Assign unbasketed events to an existing basket trip only if strictly forward from its anchor
+    // and within tripGapMs, without ever merging two separate basket trips together.
+    const remainingUnbasketed = [];
+    for (const event of unbasketedEvents) {
+      let targetTrip = null;
+      for (let i = basketTrips.length - 1; i >= 0; i -= 1) {
+        const trip = basketTrips[i];
+        if (
+          event.timestamp >= trip.anchorTimestamp &&
+          (event.timestamp - trip.endTimestamp) <= safeTripGapMs
+        ) {
+          targetTrip = trip;
+          break;
+        }
+      }
+      if (targetTrip) {
+        targetTrip.endTimestamp = Math.max(targetTrip.endTimestamp, event.timestamp);
+        targetTrip.hasUnbasketed = true;
+        targetTrip.events.push(event);
+      } else {
+        remainingUnbasketed.push(event);
+      }
+    }
+
+    const unbasketedTrips = [];
+    let activeUnbasketedTrip = null;
+
+    for (const event of remainingUnbasketed) {
+      if (
+        activeUnbasketedTrip &&
+        event.timestamp >= activeUnbasketedTrip.anchorTimestamp &&
+        (event.timestamp - activeUnbasketedTrip.anchorTimestamp) <= safeTripGapMs
+      ) {
+        activeUnbasketedTrip.endTimestamp = Math.max(activeUnbasketedTrip.endTimestamp, event.timestamp);
+        activeUnbasketedTrip.events.push(event);
+      } else {
+        activeUnbasketedTrip = {
+          anchorTimestamp: event.timestamp,
+          startTimestamp: event.timestamp,
+          endTimestamp: event.timestamp,
+          basketIds: [],
+          hasUnbasketed: true,
+          events: [event]
+        };
+        unbasketedTrips.push(activeUnbasketedTrip);
+      }
+    }
+
+    const allRawTrips = [...basketTrips, ...unbasketedTrips];
+    const finalizedTrips = [];
+
+    for (const rawTrip of allRawTrips) {
+      const itemsByKey = new Map();
+      const sortedEvents = [...rawTrip.events].sort((a, b) =>
+        (a.timestamp - b.timestamp) || String(a.id || '').localeCompare(String(b.id || ''))
+      );
+
+      for (const entry of sortedEvents) {
+        const productKey = this.getProductIdentity(entry);
+        if (!productKey) continue;
+        const qty = normalizePositiveNumber(entry.quantity, 1);
+
+        if (!itemsByKey.has(productKey)) {
+          itemsByKey.set(productKey, {
+            productKey,
+            productId: entry.productId ?? null,
+            name: entry.name,
+            category: entry.category || 'Other',
+            quantity: qty,
+            eventCount: 1,
+            firstTimestamp: entry.timestamp,
+            lastTimestamp: entry.timestamp
+          });
+        } else {
+          const existing = itemsByKey.get(productKey);
+          existing.quantity = roundTo(existing.quantity + qty, 2);
+          existing.eventCount += 1;
+          existing.firstTimestamp = Math.min(existing.firstTimestamp, entry.timestamp);
+          existing.lastTimestamp = Math.max(existing.lastTimestamp, entry.timestamp);
+        }
+      }
+
+      if (itemsByKey.size === 0) continue;
+
+      const basketIds = [...new Set(rawTrip.basketIds)].sort();
+      const firstId = sortedEvents[0]?.id || String(rawTrip.startTimestamp);
+      const tripId = basketIds.length > 0
+        ? `basket:${basketIds.join('+')}`
+        : `inferred:${rawTrip.startTimestamp}:${firstId}`;
+
+      const productKeys = [...itemsByKey.keys()].sort();
+      finalizedTrips.push({
+        tripId,
+        inferred: basketIds.length === 0 || basketIds.length > 1 || rawTrip.hasUnbasketed,
+        basketIds,
+        startTimestamp: rawTrip.startTimestamp,
+        endTimestamp: rawTrip.endTimestamp,
+        eventCount: sortedEvents.length,
+        productKeys,
+        items: productKeys.map(key => itemsByKey.get(key))
+      });
+    }
+
+    return finalizedTrips.sort((a, b) =>
+      (a.startTimestamp - b.startTimestamp) || a.tripId.localeCompare(b.tripId)
+    );
+  }
+
+  getCooccurrenceStats({
+    windowDays = null,
+    now = Date.now(),
+    tripGapMs = DEFAULT_UNBASKETED_TRIP_GAP_MS,
+    crossDeviceWindowMs = DEFAULT_CROSS_DEVICE_WINDOW_MS,
+    minTotalTrips = DEFAULT_MIN_TOTAL_TRIPS,
+    minPairTrips = DEFAULT_MIN_PAIR_TRIPS,
+    minConfidence = DEFAULT_MIN_CONFIDENCE,
+    minLift = DEFAULT_MIN_LIFT
+  } = {}) {
+    const safeMinTotalTrips = normalizePositiveNumber(minTotalTrips, DEFAULT_MIN_TOTAL_TRIPS);
+    const safeMinPairTrips = normalizePositiveNumber(minPairTrips, DEFAULT_MIN_PAIR_TRIPS);
+    const safeMinConfidence = normalizeNonNegativeNumber(minConfidence, DEFAULT_MIN_CONFIDENCE);
+    const safeMinLift = normalizeNonNegativeNumber(minLift, DEFAULT_MIN_LIFT);
+
+    const trips = this.getShoppingTrips({ windowDays, now, tripGapMs, crossDeviceWindowMs });
+    const totalTrips = trips.length;
+    const tripCounts = new Map();
+    const productMeta = new Map();
+    const pairCounts = new Map();
+
+    for (const trip of trips) {
+      for (const item of trip.items) {
+        tripCounts.set(item.productKey, (tripCounts.get(item.productKey) || 0) + 1);
+        if (!productMeta.has(item.productKey)) {
+          productMeta.set(item.productKey, {
+            productKey: item.productKey,
+            productId: item.productId,
+            name: item.name,
+            category: item.category
+          });
+        }
+      }
+
+      const keys = trip.productKeys;
+      if (keys.length < 2) continue;
+      for (let i = 0; i < keys.length; i += 1) {
+        for (let j = i + 1; j < keys.length; j += 1) {
+          const pairKey = `${keys[i]}\u0000${keys[j]}`;
+          pairCounts.set(pairKey, (pairCounts.get(pairKey) || 0) + 1);
+        }
+      }
+    }
+
+    const meetsMinTotalTrips = totalTrips >= safeMinTotalTrips;
+    const pairs = [];
+    const rulesByAnchor = new Map();
+
+    if (!meetsMinTotalTrips || totalTrips === 0) {
+      return {
+        totalTrips,
+        meetsMinTotalTrips,
+        tripCounts,
+        pairs,
+        rulesByAnchor
+      };
+    }
+
+    for (const [pairKey, pairTrips] of pairCounts.entries()) {
+      if (pairTrips < safeMinPairTrips) continue;
+      const [keyA, keyB] = pairKey.split('\u0000');
+      const metaA = productMeta.get(keyA);
+      const metaB = productMeta.get(keyB);
+      const countA = tripCounts.get(keyA) || 0;
+      const countB = tripCounts.get(keyB) || 0;
+      if (!metaA || !metaB || countA <= 0 || countB <= 0) continue;
+
+      const support = roundTo(pairTrips / totalTrips, 4);
+      const rawConfidenceAB = pairTrips / countA;
+      const rawBaselineB = countB / totalTrips;
+      const rawLiftAB = rawBaselineB > 0 ? rawConfidenceAB / rawBaselineB : 0;
+
+      const rawConfidenceBA = pairTrips / countB;
+      const rawBaselineA = countA / totalTrips;
+      const rawLiftBA = rawBaselineA > 0 ? rawConfidenceBA / rawBaselineA : 0;
+
+      const confidenceAB = roundTo(rawConfidenceAB, 4);
+      const baselineB = roundTo(rawBaselineB, 4);
+      const liftAB = roundTo(rawLiftAB, 4);
+
+      const confidenceBA = roundTo(rawConfidenceBA, 4);
+      const baselineA = roundTo(rawBaselineA, 4);
+      const liftBA = roundTo(rawLiftBA, 4);
+
+      const pairRecord = {
+        productKeyA: keyA,
+        productKeyB: keyB,
+        nameA: metaA.name,
+        nameB: metaB.name,
+        pairTrips,
+        totalTrips,
+        support,
+        confidenceAtoB: confidenceAB,
+        liftAtoB: liftAB,
+        confidenceBtoA: confidenceBA,
+        liftBtoA: liftBA
+      };
+
+      const passesAB = confidenceAB >= safeMinConfidence && liftAB >= safeMinLift;
+      const passesBA = confidenceBA >= safeMinConfidence && liftBA >= safeMinLift;
+
+      if (passesAB || passesBA) {
+        pairs.push(pairRecord);
+      }
+
+      if (passesAB) {
+        if (!rulesByAnchor.has(keyA)) rulesByAnchor.set(keyA, []);
+        rulesByAnchor.get(keyA).push({
+          anchorProductKey: keyA,
+          anchorName: metaA.name,
+          productKey: keyB,
+          productId: metaB.productId,
+          name: metaB.name,
+          category: metaB.category,
+          pairTrips,
+          totalTrips,
+          support,
+          confidence: confidenceAB,
+          baseline: baselineB,
+          lift: liftAB
+        });
+      }
+
+      if (passesBA) {
+        if (!rulesByAnchor.has(keyB)) rulesByAnchor.set(keyB, []);
+        rulesByAnchor.get(keyB).push({
+          anchorProductKey: keyB,
+          anchorName: metaB.name,
+          productKey: keyA,
+          productId: metaA.productId,
+          name: metaA.name,
+          category: metaA.category,
+          pairTrips,
+          totalTrips,
+          support,
+          confidence: confidenceBA,
+          baseline: baselineA,
+          lift: liftBA
+        });
+      }
+    }
+
+    for (const rules of rulesByAnchor.values()) {
+      rules.sort((a, b) =>
+        (b.lift - a.lift) ||
+        (b.confidence - a.confidence) ||
+        (b.pairTrips - a.pairTrips) ||
+        a.name.localeCompare(b.name)
+      );
+    }
+
+    pairs.sort((a, b) =>
+      (b.pairTrips - a.pairTrips) ||
+      (Math.max(b.liftAtoB, b.liftBtoA) - Math.max(a.liftAtoB, a.liftBtoA)) ||
+      a.nameA.localeCompare(b.nameA) ||
+      a.nameB.localeCompare(b.nameB)
+    );
+
+    return {
+      totalTrips,
+      meetsMinTotalTrips,
+      tripCounts,
+      pairs,
+      rulesByAnchor
+    };
+  }
+
+  getComplementaryItems({
+    anchorItems = null,
+    excludeCurrentList = true,
+    limit = 3,
+    windowDays = null,
+    now = Date.now(),
+    tripGapMs = DEFAULT_UNBASKETED_TRIP_GAP_MS,
+    crossDeviceWindowMs = DEFAULT_CROSS_DEVICE_WINDOW_MS,
+    minTotalTrips = DEFAULT_MIN_TOTAL_TRIPS,
+    minPairTrips = DEFAULT_MIN_PAIR_TRIPS,
+    minConfidence = DEFAULT_MIN_CONFIDENCE,
+    minLift = DEFAULT_MIN_LIFT
+  } = {}) {
+    const anchors = Array.isArray(anchorItems)
+      ? anchorItems
+      : (this.shoppingList?.getAll?.() || []);
+    if (anchors.length === 0) return [];
+
+    const stats = this.getCooccurrenceStats({
+      windowDays,
+      now,
+      tripGapMs,
+      crossDeviceWindowMs,
+      minTotalTrips,
+      minPairTrips,
+      minConfidence,
+      minLift
+    });
+
+    if (!stats.meetsMinTotalTrips || stats.rulesByAnchor.size === 0) {
+      return [];
+    }
+
+    const bestByCandidate = new Map();
+
+    for (const anchor of anchors) {
+      const anchorKey = typeof anchor === 'string'
+        ? anchor
+        : this.getProductIdentity(anchor);
+      if (!anchorKey) continue;
+
+      const rules = stats.rulesByAnchor.get(anchorKey) || [];
+      for (const rule of rules) {
+        if (excludeCurrentList && this._isItemOnCurrentList(rule)) {
+          continue;
+        }
+        const existing = bestByCandidate.get(rule.productKey);
+        const isBetter = !existing ||
+          rule.lift > existing.lift ||
+          (rule.lift === existing.lift && rule.confidence > existing.confidence) ||
+          (rule.lift === existing.lift && rule.confidence === existing.confidence && rule.pairTrips > existing.pairTrips) ||
+          (rule.lift === existing.lift && rule.confidence === existing.confidence && rule.pairTrips === existing.pairTrips &&
+            rule.anchorName.localeCompare(existing.anchorName) < 0);
+
+        if (isBetter) {
+          bestByCandidate.set(rule.productKey, {
+            ...rule,
+            reason: `Frequently purchased together with ${rule.anchorName}.`
+          });
+        }
+      }
+    }
+
+    return [...bestByCandidate.values()]
+      .sort((a, b) =>
+        (b.lift - a.lift) ||
+        (b.confidence - a.confidence) ||
+        (b.pairTrips - a.pairTrips) ||
+        a.name.localeCompare(b.name)
+      )
+      .slice(0, Math.max(0, limit));
+  }
+
   getSuggestions({ now = Date.now(), windowDays = DEFAULT_WINDOW_DAYS } = {}) {
     const suggestions = [];
     const currentItems = this.shoppingList.getAll();
@@ -651,10 +1086,44 @@ export class RecommendationEngine {
 
     const addSuggestion = (entry) => {
       const key = normalizeProductName(entry.product?.name);
-      if (!key || currentNames.has(key) || seen.has(key)) return;
+      if (!key || currentNames.has(key) || seen.has(key)) return false;
       seen.add(key);
       suggestions.push(entry);
+      return true;
     };
+
+    const complementaryItems = this.getComplementaryItems({
+      anchorItems: currentItems,
+      excludeCurrentList: true,
+      limit: 4,
+      now
+    });
+
+    let complementaryAdded = 0;
+    for (const item of complementaryItems) {
+      if (complementaryAdded >= 2) break;
+      const product = (item.productId != null && this.productCatalog.getById(item.productId)) ||
+                     this.productCatalog.findBestMatch(item.name);
+      if (product) {
+        if (addSuggestion({
+          type: 'complementary',
+          product,
+          reason: item.reason,
+          metadata: {
+            productKey: item.productKey,
+            anchorProductKey: item.anchorProductKey,
+            anchorName: item.anchorName,
+            pairTrips: item.pairTrips,
+            totalTrips: item.totalTrips,
+            support: item.support,
+            confidence: item.confidence,
+            lift: item.lift
+          }
+        })) {
+          complementaryAdded += 1;
+        }
+      }
+    }
 
     const frequentItems = this.getFrequentItems({
       includeLegacy: false,

@@ -344,6 +344,7 @@ export class UI {
       
       const typeLabels = {
         history: 'Based on history',
+        complementary: 'Frequently bought together',
         seasonal: 'Seasonal highlight',
         substitute: 'Smart substitute'
       };

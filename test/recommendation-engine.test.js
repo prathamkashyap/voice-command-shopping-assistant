@@ -507,4 +507,206 @@ describe('RecommendationEngine', () => {
     assert.equal(localHoney.medianIntervalDays, 7);
     assert.equal(rawHoney.purchaseOccasions, 1);
   });
+
+  it('groups trips deterministically by basketId, unbasketed time window, and bounded cross-device window', () => {
+    const minMs = 60 * 1000;
+    const base = 1_800_000_000_000;
+    const ev = (id, name, productId, offsetMin, basketId = null) => ({
+      id,
+      productId,
+      name,
+      category: 'Pantry',
+      quantity: 1,
+      timestamp: base + offsetMin * minMs,
+      basketId,
+      status: 'purchased',
+      source: 'verified',
+      verified: true,
+      deleted: false,
+      updatedAt: base
+    });
+
+    // 1. Cross-device baskets at 09:00 and 09:25 merge (25m <= 30m),
+    //    but 09:50 does NOT merge (50m > 30m from anchor 09:00 -> prevents transitive chaining).
+    // 2. Unbasketed events at 13:00 (240m) and 13:45 (285m) merge (<= 2h),
+    //    while 15:30 (390m) is > 2h from anchor 13:00 and starts a new trip.
+    // 3. Unbasketed event at 09:30 (30m) cannot bridge basketB (09:25) and basketC (09:50).
+    const events = [
+      ev('u3', 'Coffee', 10, 390, null),
+      ev('b3', 'Oats', 4, 50, 'basket-C'),
+      ev('u0', 'Jam', 5, 30, null),
+      ev('b2', 'Sauce', 3, 25, 'basket-B'),
+      ev('u2', 'Butter', 9, 285, null),
+      ev('b1', 'Pasta', 1, 0, 'basket-A'),
+      ev('b1dup', 'Pasta', 1, 2, 'basket-A'),
+      ev('u1', 'Milk', 8, 240, null)
+    ];
+
+    engine.history = events;
+    const tripsForward = engine.getShoppingTrips();
+
+    engine.history = [...events].reverse();
+    const tripsReversed = engine.getShoppingTrips();
+
+    assert.deepEqual(tripsForward, tripsReversed, 'trip grouping must be independent of input order');
+    assert.equal(tripsForward.length, 4);
+
+    // Trip 1: basket-A + basket-B + unbasketed Jam (30m), deduplicating Pasta
+    assert.deepEqual(tripsForward[0].basketIds, ['basket-A', 'basket-B']);
+    assert.deepEqual(tripsForward[0].productKeys, ['catalog:1', 'catalog:3', 'catalog:5']);
+
+    // Trip 2: basket-C (50m from 09:00 anchor, not bridged by Jam)
+    assert.deepEqual(tripsForward[1].basketIds, ['basket-C']);
+    assert.deepEqual(tripsForward[1].productKeys, ['catalog:4']);
+
+    // Trip 3: unbasketed Milk + Butter (45m apart)
+    assert.deepEqual(tripsForward[2].basketIds, []);
+    assert.deepEqual(tripsForward[2].productKeys, ['catalog:8', 'catalog:9']);
+
+    // Trip 4: unbasketed Coffee (150m from 13:00 anchor > 120m)
+    assert.deepEqual(tripsForward[3].productKeys, ['catalog:10']);
+  });
+
+  it('includes single-product trips in totalTrips and computes exact support, confidence, and lift', () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    const ev = (id, productId, name, basketId, daysAgo) => ({
+      id, productId, name, category: 'Pantry', quantity: 1,
+      timestamp: now - daysAgo * dayMs, basketId,
+      status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now
+    });
+
+    // Exact 5-trip example:
+    // Trip 1: Pasta, Sauce | Trip 2: Pasta | Trip 3: Pasta, Sauce | Trip 4: Bread | Trip 5: Pasta
+    // Plus legacy/reverted/deleted/invalid events that must be ignored
+    engine.history = [
+      ev('p1', 10, 'Pasta', 't1', 20),
+      ev('s1', 11, 'Sauce', 't1', 20),
+      ev('s1dup', 11, 'Sauce', 't1', 20),
+      ev('p2', 10, 'Pasta', 't2', 15),
+      ev('p3', 10, 'Pasta', 't3', 10),
+      ev('s3', 11, 'Sauce', 't3', 10),
+      ev('b4', 12, 'Bread', 't4', 5),
+      ev('p5', 10, 'Pasta', 't5', 1),
+      { id: 'leg', productId: 11, name: 'Sauce', category: 'Pantry', quantity: 1, timestamp: now - 2 * dayMs, basketId: 't4', status: 'legacy', source: 'legacy', verified: false, deleted: false, updatedAt: now },
+      { id: 'rev', productId: 11, name: 'Sauce', category: 'Pantry', quantity: 1, timestamp: now - 2 * dayMs, basketId: 't5', status: 'reverted', source: 'verified', verified: true, deleted: true, updatedAt: now },
+      { id: 'bad', productId: 11, name: 'Sauce', category: 'Pantry', quantity: 1, timestamp: 0, basketId: 't2', status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now }
+    ];
+
+    const stats = engine.getCooccurrenceStats({ now });
+    assert.equal(stats.totalTrips, 5, 'single-product trips must be included in totalTrips');
+    assert.equal(stats.pairs.length, 1);
+
+    const pair = stats.pairs[0];
+    assert.equal(pair.pairTrips, 2);
+    assert.equal(pair.support, 0.4);
+    assert.equal(pair.confidenceAtoB, 0.5);
+    assert.equal(pair.liftAtoB, 1.25);
+
+    const recs = engine.getComplementaryItems({
+      anchorItems: [{ productId: 10, name: 'Pasta' }],
+      excludeCurrentList: false,
+      now
+    });
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].name, 'Sauce');
+    assert.equal(recs[0].reason, 'Frequently purchased together with Pasta.');
+    assert.equal(recs[0].lift, 1.25);
+  });
+
+  it('enforces minimum thresholds on sparse histories and popular staples while supporting custom products', () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    const ev = (id, productId, name, basketId, daysAgo) => ({
+      id, productId, name, category: 'Pantry', quantity: 1,
+      timestamp: now - daysAgo * dayMs, basketId,
+      status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now
+    });
+
+    // Sparse history (< 3 trips): returns []
+    engine.history = [
+      ev('a1', 10, 'Pasta', 't1', 5),
+      ev('b1', 11, 'Sauce', 't1', 5),
+      ev('a2', 10, 'Pasta', 't2', 2),
+      ev('b2', 11, 'Sauce', 't2', 2)
+    ];
+    assert.deepEqual(engine.getComplementaryItems({ anchorItems: [{ productId: 10, name: 'Pasta' }], now }), []);
+
+    // 4 trips:
+    // - Popular staple "Milk" appears in ALL 4 trips (baseline = 1.0 -> lift with Pasta = 1.0 < 1.2, filtered out!)
+    // - Custom "Artisan Pesto" (productId: null) appears in 2 of 2 Pasta trips (confidence 1.0, lift 2.0)
+    // - "Garlic" appears once with Pasta (pairTrips = 1 < 2, filtered out!)
+    engine.history = [
+      ev('t1-p', null, 'Fresh Pasta', 't1', 20),
+      ev('t1-pesto', null, 'Artisan Pesto', 't1', 20),
+      ev('t1-m', 1, 'Milk', 't1', 20),
+      ev('t2-p', null, ' fresh  pasta ', 't2', 15),
+      ev('t2-pesto', null, 'Artisan Pesto', 't2', 15),
+      ev('t2-m', 1, 'Milk', 't2', 15),
+      ev('t2-g', 20, 'Garlic', 't2', 15),
+      ev('t3-m', 1, 'Milk', 't3', 10),
+      ev('t4-m', 1, 'Milk', 't4', 5)
+    ];
+
+    const customRecs = engine.getComplementaryItems({
+      anchorItems: [{ name: 'Fresh Pasta' }],
+      excludeCurrentList: true,
+      now
+    });
+    assert.equal(customRecs.length, 1);
+    assert.equal(customRecs[0].name, 'Artisan Pesto');
+    assert.equal(customRecs[0].lift, 2);
+
+    // getSuggestions must NOT fabricate prices for uncatalogued custom products
+    const suggestions = engine.getSuggestions({ now });
+    assert.equal(suggestions.some(s => s.product?.name === 'Artisan Pesto'), false);
+  });
+
+  it('blends complementary suggestions into getSuggestions with deduplication, list exclusion, and 4-item cap', async () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const now = 1_800_000_000_000;
+    catalog.products.push(
+      { id: 3, name: 'Eggs', category: 'Dairy', size: '12 pcs', price: 3.99, keywords: ['eggs'] },
+      { id: 4, name: 'Butter', category: 'Dairy', size: '250g', price: 2.99, keywords: ['butter'] },
+      { id: 5, name: 'Jam', category: 'Pantry', size: '250g', price: 3.49, keywords: ['jam'] },
+      { id: 6, name: 'Cheese', category: 'Dairy', size: '200g', price: 4.49, keywords: ['cheese'] }
+    );
+    catalog.getSeasonal = () => [catalog.products[4], catalog.products[5]];
+
+    const ev = (id, productId, name, basketId, daysAgo) => ({
+      id, productId, name, category: 'Dairy', quantity: 1,
+      timestamp: now - daysAgo * dayMs, basketId,
+      status: 'purchased', source: 'verified', verified: true, deleted: false, updatedAt: now
+    });
+
+    // Current list has Bread (from beforeEach).
+    // Bread + Butter (3 trips), Bread + Milk (2 trips), plus standalone Cheese trips -> Butter & Milk strongly lift with Bread.
+    engine.history = [
+      ev('t1-br', null, 'Bread', 't1', 25),
+      ev('t1-bu', 4, 'Butter', 't1', 25),
+      ev('t1-mi', 1, 'Milk', 't1', 25),
+      ev('t2-br', null, 'Bread', 't2', 18),
+      ev('t2-bu', 4, 'Butter', 't2', 18),
+      ev('t2-mi', 1, 'Milk', 't2', 18),
+      ev('t3-br', null, 'Bread', 't3', 10),
+      ev('t3-bu', 4, 'Butter', 't3', 10),
+      ev('t4-ch', 6, 'Cheese', 't4', 5),
+      ev('t5-ch', 6, 'Cheese', 't5', 2)
+    ];
+
+    const suggestions = engine.getSuggestions({ now });
+    assert.ok(suggestions.length <= 4);
+
+    const names = suggestions.map(s => s.product.name);
+    assert.equal(new Set(names).size, names.length, 'suggestions must be deduplicated across types');
+    assert.ok(!names.includes('Bread'), 'current list items must be excluded');
+
+    const complementary = suggestions.filter(s => s.type === 'complementary');
+    assert.ok(complementary.length >= 1 && complementary.length <= 2);
+    assert.equal(complementary[0].product.name, 'Butter');
+    assert.ok(complementary[0].reason.includes('Bread'));
+
+    const uiSource = await fs.readFile(new URL('../public/js/ui.js', import.meta.url), 'utf8');
+    assert.ok(uiSource.includes("complementary: 'Frequently bought together'"));
+  });
 });

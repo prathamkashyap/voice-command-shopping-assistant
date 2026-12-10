@@ -52,3 +52,30 @@ Legacy (`source: 'legacy'`), reverted (`status: 'reverted'`), tombstoned (`delet
 
 - Every `getFrequentItems()` entry and `getSuggestions()` history item includes a factual, non-speculative `reason` string and structured `metadata`.
 - Reasons distinguish observed history (`"Purchased Milk once recently — reorder?"`, `"You have purchased Milk 3 times in the last 30 days."`) from estimated replenishment patterns (`"You usually purchase Milk every 7 days — you may be due to restock."`), and never claim an item has run out.
+
+## 7. Shopping-Trip Identification & Co-occurrence (M2 Stage 3)
+
+Stage 3 adds deterministic, local-first product co-occurrence intelligence using the same verified purchase filter and product identity rules (`catalog:<productId>` / `custom:<normalizedName>`).
+
+### Shopping-Trip Grouping (`getShoppingTrips`)
+
+- **Explicit baskets:** Events sharing a non-empty `basketId` always group into one basket cluster.
+- **Bounded cross-device merging:** Basket clusters sorted by start timestamp merge only when within `crossDeviceWindowMs` (default `30 minutes`) of the active trip's **fixed anchor timestamp**, preventing unlimited transitive chaining across distant trips. Original `basketIds` are preserved for traceability.
+- **Unbasketed events:** Events missing `basketId` attach to a preceding basket trip (or group together) using `tripGapMs` (default `2 hours`, forward from the trip anchor only), without ever bridging two separate basket clusters.
+- **Estimate caveat:** Inferred cross-device and time-window trips are conservative estimates, not confirmed checkout sessions.
+
+### Association Metrics & Safeguards (`getCooccurrenceStats`, `getComplementaryItems`)
+
+- **Denominator (`totalTrips`):** Includes **all** valid identified trips, including single-product trips, so metrics are not inflated.
+- **Canonical unordered pairs:** Each trip deduplicates products and emits sorted pairs `(A, B)` with `A < B` to prevent self-pairing and double counting.
+- **Metrics:**
+  - `support = pairTrips(A, B) / totalTrips`
+  - `confidence(A → B) = pairTrips(A, B) / tripCount(A)`
+  - `baseline(B) = tripCount(B) / totalTrips`
+  - `lift(A → B) = confidence(A → B) / baseline(B)`
+- **Default reliability thresholds (all configurable):**
+  - `minTotalTrips = 3`
+  - `minPairTrips = 2`
+  - `minConfidence = 0.35`
+  - `minLift = 1.2`
+- **Blending & UI:** `getSuggestions()` reserves up to 2 of its 4 slots for catalog-backed `complementary` recommendations when sufficient evidence exists, deduplicates across all recommendation types, excludes items already on the shopping list, and never fabricates prices for uncatalogued custom products.
