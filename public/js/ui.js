@@ -161,7 +161,7 @@ export class UI {
       : activeEl?.classList?.contains('item-checkbox') ? '.item-checkbox' : null;
 
     const deviceListLink = document.getElementById('deviceListLink');
-    if (deviceListLink) deviceListLink.hidden = !this.app.shoppingList.hasDeviceList;
+    if (deviceListLink) deviceListLink.hidden = false;
     let items = this.app.shoppingList.getAll();
     const totalCount = this.app.shoppingList.totalItems;
     if (this.listCountEl) {
@@ -869,21 +869,25 @@ export class UI {
     if (!overlay) return;
     this._tourSteps = [
       {
+        page: "studio",
         selector: ".voice-section",
         title: "Voice & Text Command Studio",
-        desc: "Tap the microphone to speak naturally, type multi-item commands, or tap a 1-click demo chip below."
+        desc: "Tap the microphone to speak naturally, type multi-item commands, or tap a quick command chip below."
       },
       {
+        page: "studio",
         selector: ".budget-summary-card",
         title: "Live Total & Spending Cap",
         desc: "Tracks your estimated cart total, checked-off progress, and optional budget cap with near-limit alerts."
       },
       {
+        page: "studio",
         selector: ".list-section",
         title: "Categorized List & Recommendations",
         desc: "Filter by category or keyword, adjust quantities, export to Markdown/CSV, and add smart suggestions."
       },
       {
+        page: "studio",
         selector: "#inspectorToggle",
         title: "NLP & AI Intent Inspector",
         desc: "Inspect how the local deterministic parser, mock clause splitter, or Cloud LLM classifies every command."
@@ -893,6 +897,11 @@ export class UI {
     this._tourPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.style.overflow = "hidden";
     overlay.hidden = false;
+    if (!this._tourRepositionHandler) {
+      this._tourRepositionHandler = () => this._positionTourStep();
+      window.addEventListener("resize", this._tourRepositionHandler);
+      window.addEventListener("scroll", this._tourRepositionHandler, { passive: true });
+    }
     this.renderTourStep();
     document.getElementById("tourNextBtn")?.focus();
   }
@@ -900,22 +909,100 @@ export class UI {
   closeTour() {
     const overlay = document.getElementById("tourOverlay");
     if (!overlay || overlay.hidden) return;
+    if (this._tourRepositionRaf && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this._tourRepositionRaf);
+      this._tourRepositionRaf = null;
+    }
+    if (this._tourRepositionHandler) {
+      window.removeEventListener("resize", this._tourRepositionHandler);
+      window.removeEventListener("scroll", this._tourRepositionHandler);
+      this._tourRepositionHandler = null;
+    }
     overlay.hidden = true;
     document.body.style.overflow = "";
     this._tourPrevFocus?.focus();
+  }
+
+  _positionTourStep() {
+    const overlay = document.getElementById("tourOverlay");
+    if (!overlay || overlay.hidden) return;
+    const steps = this._tourSteps || [];
+    const step = steps[this._tourIndex];
+    if (!step) return;
+
+    const spotlight = document.getElementById("tourSpotlight");
+    const popover = document.getElementById("tourPopover");
+    if (!spotlight || !popover) return;
+
+    const target = document.querySelector(step.selector);
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const rawRect = target?.getBoundingClientRect?.();
+    const isVisible = Boolean(target && rawRect && rawRect.width > 0 && rawRect.height > 0);
+
+    if (!isVisible) {
+      spotlight.hidden = true;
+      const popRect = popover.getBoundingClientRect?.() || { width: 350, height: 180 };
+      const popW = popRect.width > 0 ? popRect.width : Math.min(350, vw - 32);
+      const popH = popRect.height > 0 ? popRect.height : 180;
+      popover.style.top = `${Math.max(16, Math.round((vh - popH) / 2))}px`;
+      popover.style.left = `${Math.max(16, Math.round((vw - popW) / 2))}px`;
+      return;
+    }
+
+    const outOfView = rawRect.top < 16 || rawRect.bottom > vh - 16 || rawRect.left < 16 || rawRect.right > vw - 16;
+    if (outOfView && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "auto", block: "nearest", inline: "nearest" });
+    }
+
+    const r = target.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) {
+      spotlight.hidden = true;
+      return;
+    }
+
+    const pad = 6;
+    const top = Math.max(8, Math.round(r.top - pad));
+    const left = Math.max(8, Math.round(r.left - pad));
+    const width = Math.min(Math.round(r.width + pad * 2), vw - 16);
+    const height = Math.min(Math.round(r.height + pad * 2), vh - 16);
+
+    spotlight.hidden = false;
+    spotlight.style.top = `${top}px`;
+    spotlight.style.left = `${left}px`;
+    spotlight.style.width = `${width}px`;
+    spotlight.style.height = `${height}px`;
+
+    const popRect = popover.getBoundingClientRect?.() || { width: 350, height: 180 };
+    const popW = popRect.width > 0 ? popRect.width : Math.min(350, vw - 32);
+    const popH = popRect.height > 0 ? popRect.height : 180;
+    const gap = 12;
+
+    let popTop;
+    if (top + height + gap + popH <= vh - 12) {
+      popTop = top + height + gap;
+    } else if (top - gap - popH >= 12) {
+      popTop = top - gap - popH;
+    } else {
+      popTop = Math.max(12, Math.min(vh - popH - 12, top + 12));
+    }
+    const popLeft = Math.min(Math.max(16, left), Math.max(16, vw - popW - 16));
+    popover.style.top = `${Math.round(popTop)}px`;
+    popover.style.left = `${Math.round(popLeft)}px`;
   }
 
   renderTourStep() {
     const steps = this._tourSteps || [];
     const step = steps[this._tourIndex];
     if (!step) return;
+    if (step.page && this.activePage !== step.page) {
+      this.setPage(step.page);
+    }
     const badge = document.getElementById("tourStepBadge");
     const title = document.getElementById("tourTitle");
     const desc = document.getElementById("tourDesc");
     const prevBtn = document.getElementById("tourPrevBtn");
     const nextBtn = document.getElementById("tourNextBtn");
-    const spotlight = document.getElementById("tourSpotlight");
-    const popover = document.getElementById("tourPopover");
 
     if (badge) badge.textContent = `Step ${this._tourIndex + 1} of ${steps.length}`;
     if (title) title.textContent = step.title;
@@ -923,23 +1010,15 @@ export class UI {
     if (prevBtn) prevBtn.hidden = this._tourIndex === 0;
     if (nextBtn) nextBtn.textContent = this._tourIndex >= steps.length - 1 ? "Finish" : "Next";
 
-    const target = document.querySelector(step.selector);
-    if (target && spotlight && popover) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      const r = target.getBoundingClientRect();
-      const pad = 6;
-      const top = Math.max(8, r.top - pad);
-      const left = Math.max(8, r.left - pad);
-      const width = Math.min(r.width + pad * 2, window.innerWidth - 16);
-      const height = r.height + pad * 2;
-      spotlight.style.top = `${top}px`;
-      spotlight.style.left = `${left}px`;
-      spotlight.style.width = `${width}px`;
-      spotlight.style.height = `${height}px`;
-      const popTop = top + height + 190 < window.innerHeight ? top + height + 12 : Math.max(16, top - 190);
-      const popLeft = Math.min(Math.max(16, left), Math.max(16, window.innerWidth - 366));
-      popover.style.top = `${popTop}px`;
-      popover.style.left = `${popLeft}px`;
+    this._positionTourStep();
+    if (typeof requestAnimationFrame === "function") {
+      if (this._tourRepositionRaf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(this._tourRepositionRaf);
+      }
+      this._tourRepositionRaf = requestAnimationFrame(() => {
+        this._tourRepositionRaf = null;
+        this._positionTourStep();
+      });
     }
   }
 
