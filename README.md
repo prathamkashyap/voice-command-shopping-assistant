@@ -143,6 +143,12 @@ firebase deploy --only hosting,firestore:rules
 
 ---
 
+## Contributing
+
+Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, parser-parity rules, and required checks.
+
+---
+
 ## License
 
-MIT
+This project is licensed under the [MIT License](LICENSE).

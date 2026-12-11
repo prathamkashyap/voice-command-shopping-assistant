@@ -63,7 +63,11 @@ test('authenticated list edits and undo commit to the same durable state as thei
   expect(reloaded.projectedIds).toEqual(['apples', 'milk']);
   expect(reloaded.account).toEqual(state.restored);
   expect(reloaded.other).toEqual({ list: undefined, queue: [] });
-  await expect(page.getByRole('link', { name: 'Device list' })).toBeVisible();
+  const connectedDevicesBtn = page.getByRole('button', { name: 'Connected devices' });
+  await expect(connectedDevicesBtn).toBeVisible();
+  await connectedDevicesBtn.click();
+  await expect(page.locator('#pairModal')).toHaveClass(/open/);
+  await expect(page.locator('#localModeSwitchLink')).toBeVisible();
 });
 
 test('a failed projection write rolls back the related queued operation', async ({ page }) => {

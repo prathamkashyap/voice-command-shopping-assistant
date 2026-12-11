@@ -218,12 +218,27 @@ class App {
     // Quick Command chips delegation
     document.querySelectorAll('.prompt-chip').forEach(chip => {
       chip.addEventListener('click', () => {
-        const text = chip.dataset.prompt || chip.textContent.trim();
-        const input = document.getElementById('textCommand');
-        if (input) input.value = text;
         chip.classList.add('is-active');
         setTimeout(() => chip.classList.remove('is-active'), 450);
         chip.blur();
+        const action = chip.dataset.action;
+        if (action === 'focus-search') {
+          this.ui.setPage('catalog');
+          document.getElementById('catalogSearchInput')?.focus();
+          return;
+        }
+        if (action === 'focus-modify') {
+          const input = document.getElementById('textCommand');
+          if (input) {
+            input.focus();
+            input.placeholder = 'e.g. change milk to 3 liters';
+          }
+          this.ui.showToast('Type or speak which item quantity to update.', 'info');
+          return;
+        }
+        const text = chip.dataset.prompt || chip.textContent.trim();
+        const input = document.getElementById('textCommand');
+        if (input) input.value = text;
         this.processCommand(text);
       });
     });
@@ -290,6 +305,7 @@ class App {
     // Architecture & Pair Modals
     document.getElementById('archModalToggle')?.addEventListener('click', () => this.ui.toggleArchModal(true));
     document.getElementById('pairDeviceBtn')?.addEventListener('click', () => this.ui.togglePairModal(true));
+    document.getElementById('deviceListLink')?.addEventListener('click', () => this.ui.togglePairModal(true));
     // Export Modal toggle
     document.getElementById('exportListBtn')?.addEventListener('click', () => this.ui.toggleExportModal(true));
     document.getElementById('closeInspector')?.addEventListener('click', () => this.ui.toggleInspector(false));
