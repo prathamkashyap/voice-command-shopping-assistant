@@ -1,4 +1,15 @@
-import { CURRENCIES, convertToUsd, convertFromUsd, formatMoney, formatMessage, translate } from './i18n.js';
+import {
+  CURRENCIES,
+  convertToUsd,
+  convertFromUsd,
+  convertCurrency,
+  getCurrencyConfig,
+  getDefaultRegionForCurrency,
+  getRegionConfig,
+  formatMoney,
+  formatMessage,
+  translate,
+} from './i18n.js';
 
 const HISTORY_KEY = 'voice_shopping_history';
 const BASKET_KEY = 'voice_shopping_basket_id';
@@ -224,27 +235,77 @@ export class RecommendationEngine {
       if (typeof parsed === 'number') {
         if (this.accountOwner !== null) return null;
         if (!Number.isFinite(parsed) || parsed <= 0) return null;
+        const updatedAt = Date.now();
         return {
+          schemaVersion: 2,
+          amount: parsed,
+          currency: 'USD',
+          region: 'US',
           capUsd: roundTo(parsed, 6),
+          fxSnapshot: {
+            base: 'USD',
+            quote: 'USD',
+            rate: 1,
+            source: 'legacy-migration',
+            asOf: new Date(updatedAt).toISOString().slice(0, 10),
+            freshness: 'built-in',
+          },
+          updatedAt,
           enteredAmount: parsed,
           enteredCurrency: 'USD',
-          updatedAt: Date.now()
         };
       }
 
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-      const capUsd = Number(parsed.capUsd);
-      if (!Number.isFinite(capUsd) || capUsd <= 0) return null;
-      const enteredAmount = Number(parsed.enteredAmount);
-      const enteredCurrency = typeof parsed.enteredCurrency === 'string' && parsed.enteredCurrency.trim()
-        ? parsed.enteredCurrency.trim()
+      const rawCurrency = typeof (parsed.currency || parsed.enteredCurrency) === 'string'
+        ? (parsed.currency || parsed.enteredCurrency).trim().toUpperCase()
         : 'USD';
+      const currencyCfg = getCurrencyConfig(rawCurrency) || CURRENCIES.USD;
+      const currency = currencyCfg.code;
+      const rawCapUsd = Number(parsed.capUsd);
+      const rawAmount = Number(parsed.amount ?? parsed.enteredAmount);
+      const hasValidAmount = Number.isFinite(rawAmount) && rawAmount > 0;
+      const hasValidCapUsd = Number.isFinite(rawCapUsd) && rawCapUsd > 0;
+      if (!hasValidAmount && !hasValidCapUsd) return null;
+
+      const amount = hasValidAmount
+        ? rawAmount
+        : convertFromUsd(rawCapUsd, currency) ?? roundTo(rawCapUsd, currencyCfg.decimals ?? 2);
+      const capUsd = hasValidCapUsd
+        ? roundTo(rawCapUsd, 6)
+        : convertToUsd(amount, currency);
+      if (!Number.isFinite(capUsd) || capUsd <= 0) return null;
+
+      const region = getRegionConfig(parsed.region)?.code || getDefaultRegionForCurrency(currency) || 'US';
       const updatedAt = Number(parsed.updatedAt);
+      const safeUpdatedAt = Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now();
+      const rawFx = parsed.fxSnapshot && typeof parsed.fxSnapshot === 'object' ? parsed.fxSnapshot : null;
+      const fxSnapshot = rawFx ? {
+        base: rawFx.base || 'USD',
+        quote: rawFx.quote || currency,
+        rate: Number.isFinite(Number(rawFx.rate)) && Number(rawFx.rate) > 0 ? Number(rawFx.rate) : Number(currencyCfg.rate),
+        source: rawFx.source || 'built-in',
+        asOf: rawFx.asOf || new Date(safeUpdatedAt).toISOString().slice(0, 10),
+        freshness: rawFx.freshness || 'built-in',
+      } : {
+        base: 'USD',
+        quote: currency,
+        rate: Number(currencyCfg.rate),
+        source: parsed.schemaVersion === 2 ? 'built-in' : 'm2-migration',
+        asOf: new Date(safeUpdatedAt).toISOString().slice(0, 10),
+        freshness: 'built-in',
+      };
+
       return {
-        capUsd: roundTo(capUsd, 6),
-        enteredAmount: Number.isFinite(enteredAmount) && enteredAmount > 0 ? enteredAmount : roundTo(capUsd, 2),
-        enteredCurrency,
-        updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : Date.now()
+        schemaVersion: 2,
+        amount,
+        currency,
+        region,
+        capUsd,
+        fxSnapshot,
+        updatedAt: safeUpdatedAt,
+        enteredAmount: amount,
+        enteredCurrency: currency,
       };
     } catch {
       return null;
@@ -264,23 +325,42 @@ export class RecommendationEngine {
     }
   }
 
-  setBudgetCap(amount, currencyCode = 'USD', { rates = CURRENCIES, now = Date.now() } = {}) {
+  setBudgetCap(amount, currencyCode = 'USD', { rates = CURRENCIES, region = null, fxMeta = null, now = Date.now() } = {}) {
     const numericAmount = typeof amount === 'string' ? Number(amount.trim()) : Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       throw new Error('Budget cap must be a finite positive number.');
     }
-    const capUsd = convertToUsd(numericAmount, currencyCode, rates);
+    const normalizedCode = typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase() : '';
+    const cfg = getCurrencyConfig(normalizedCode, rates);
+    if (!cfg) {
+      throw new Error(`Exchange rate unavailable for currency: ${currencyCode}`);
+    }
+    const capUsd = convertToUsd(numericAmount, normalizedCode, rates);
     if (capUsd === null || !Number.isFinite(capUsd) || capUsd <= 0) {
       throw new Error(`Exchange rate unavailable for currency: ${currencyCode}`);
     }
+    const safeNow = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+    const resolvedRegion = getRegionConfig(region)?.code || getDefaultRegionForCurrency(normalizedCode) || 'US';
     this.budgetCap = {
+      schemaVersion: 2,
+      amount: numericAmount,
+      currency: normalizedCode,
+      region: resolvedRegion,
       capUsd,
+      fxSnapshot: {
+        base: 'USD',
+        quote: normalizedCode,
+        rate: Number(cfg.rate),
+        source: fxMeta?.source || 'built-in',
+        asOf: fxMeta?.date || new Date(safeNow).toISOString().slice(0, 10),
+        freshness: fxMeta?.status || 'built-in',
+      },
+      updatedAt: safeNow,
       enteredAmount: numericAmount,
-      enteredCurrency: currencyCode,
-      updatedAt: Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now()
+      enteredCurrency: normalizedCode,
     };
     this.saveBudgetCap();
-    return { ...this.budgetCap };
+    return this.getBudgetCap();
   }
 
   clearBudgetCap() {
@@ -290,16 +370,37 @@ export class RecommendationEngine {
   }
 
   getBudgetCap() {
-    return this.budgetCap ? { ...this.budgetCap } : null;
+    if (!this.budgetCap) return null;
+    return {
+      ...this.budgetCap,
+      fxSnapshot: this.budgetCap.fxSnapshot ? { ...this.budgetCap.fxSnapshot } : null,
+    };
   }
 
-  getBudgetCapUsd() {
-    return this.budgetCap?.capUsd ?? null;
+  getBudgetCapUsd({ rates = CURRENCIES } = {}) {
+    if (!this.budgetCap) return null;
+    if (Number.isFinite(this.budgetCap.amount) && this.budgetCap.amount > 0 && this.budgetCap.currency) {
+      const liveUsd = convertToUsd(this.budgetCap.amount, this.budgetCap.currency, rates);
+      if (liveUsd !== null && Number.isFinite(liveUsd) && liveUsd > 0) {
+        return liveUsd;
+      }
+    }
+    return this.budgetCap.capUsd ?? null;
   }
 
   getBudgetCapInCurrency(currencyCode = 'USD', { rates = CURRENCIES } = {}) {
     if (!this.budgetCap) return null;
-    return convertFromUsd(this.budgetCap.capUsd, currencyCode, rates);
+    const targetCode = typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase() : 'USD';
+    const targetCfg = getCurrencyConfig(targetCode, rates);
+    if (!targetCfg) return null;
+    if (this.budgetCap.currency === targetCode && Number.isFinite(this.budgetCap.amount) && this.budgetCap.amount > 0) {
+      return Number(this.budgetCap.amount.toFixed(targetCfg.decimals ?? 2));
+    }
+    if (Number.isFinite(this.budgetCap.amount) && this.budgetCap.amount > 0 && this.budgetCap.currency) {
+      const converted = convertCurrency(this.budgetCap.amount, this.budgetCap.currency, targetCode, rates);
+      if (converted !== null) return converted;
+    }
+    return convertFromUsd(this.budgetCap.capUsd, targetCode, rates);
   }
 
   enterAccount(owner, accountHistory = []) {

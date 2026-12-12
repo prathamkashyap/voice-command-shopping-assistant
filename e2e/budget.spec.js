@@ -75,3 +75,53 @@ test('budget-aware shopping preserves USD cap across currencies, discloses unpri
 
   expect(errors).toEqual([]);
 });
+
+test('Market Region switches preserve native ₹5,000 budget cap across US round-trip, reload, and currency override', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('__region_budget_e2e_init')) {
+      sessionStorage.setItem('__region_budget_e2e_init', '1');
+      localStorage.setItem('voice_shopping_tts', 'false');
+      localStorage.removeItem('voice_shopping_list');
+      localStorage.removeItem('voice_shopping_budget_cap');
+      localStorage.removeItem('voice_shopping_currency');
+      localStorage.removeItem('voice_shopping_region');
+    }
+  });
+
+  await page.goto('/');
+
+  // 1. Select Market Region = India (IN) -> Display Currency auto-selects INR, Language remains en-US
+  await page.locator('#regionSelect').selectOption('IN');
+  await expect(page.locator('#currencySelect')).toHaveValue('INR');
+  await expect(page.locator('#language')).toHaveValue('en-US');
+
+  // 2. Set ₹5,000 cap in IN
+  const capInput = page.locator('#budgetCapInput');
+  await capInput.fill('5000');
+  await expect(capInput).toHaveValue('5000');
+
+  // 3. Switch Market Region to US -> converts via rate (not 1:1) and shows budget origin note
+  await page.locator('#regionSelect').selectOption('US');
+  await expect(page.locator('#currencySelect')).toHaveValue('USD');
+  await expect(capInput).not.toHaveValue('5000.00');
+  await expect(page.locator('#budgetOriginNote')).toBeVisible();
+
+  // 4. Switch back to IN and reload -> exact ₹5,000.00 restored
+  await page.locator('#regionSelect').selectOption('IN');
+  await page.reload();
+  await expect(page.locator('#regionSelect')).toHaveValue('IN');
+  await expect(capInput).toHaveValue('5000.00');
+
+  // 5. Display Currency override shows reset button, clicking it restores market currency (INR)
+  await page.locator('#currencySelect').selectOption('EUR');
+  const resetBtn = page.locator('#resetCurrencyBtn');
+  await expect(resetBtn).toBeVisible();
+  await resetBtn.click();
+  await expect(page.locator('#currencySelect')).toHaveValue('INR');
+  await expect(resetBtn).toBeHidden();
+
+  expect(errors).toEqual([]);
+});

@@ -601,12 +601,27 @@ The first milestone is a shopping assistant that preserves user intent and data 
 
 ## 14. Phase 2 & 3 Enhancement Roadmap (Reference Synthesis — 8 December 2026)
 
-Following the completion of core reliability & UI milestones (CSP-strict `index.html`, literal-text DOM rendering, IndexedDB `SyncOutbox` with bounded retries, complete `precache-manifest.js`, 4-page Cobalt workspace shell, EN/HI/TE/TA UI translation, and same-origin daily `/api/exchange-rates` conversion), the next enhancement waves selectively adopt high-ROI capabilities from two reference implementations—[vartiwa/voice_assistant-unthinkable](https://github.com/vartiwa/voice_assistant-unthinkable) and [KushagraBhargava26/VoiceCart-AI-Shopping-assistant](https://github.com/KushagraBhargava26/VoiceCart-AI-Shopping-assistant)—without abandoning the lightweight, offline-first Vanilla JS + Firebase PWA architecture.
+Following the completion of core reliability & UI milestones (CSP-strict `index.html`, literal-text DOM rendering, IndexedDB `SyncOutbox` with bounded retries, complete `precache-manifest.js`, 4-page Cobalt workspace shell, EN/HI/TE/TA UI translation, and daily `open.er-api.com` FX caching), the next enhancement waves selectively adopt high-ROI capabilities from two reference implementations—[vartiwa/voice_assistant-unthinkable](https://github.com/vartiwa/voice_assistant-unthinkable) and [KushagraBhargava26/VoiceCart-AI-Shopping-assistant](https://github.com/KushagraBhargava26/VoiceCart-AI-Shopping-assistant)—without abandoning the lightweight, offline-first Vanilla JS + Firebase PWA architecture.
 
 ### Completed Baseline Milestones (Verified in CI)
 - **Reliability & Security (T01–T04, T06, T18, T32)**: Strict `style-src 'self'` / `script-src 'self'` CSP, literal DOM text construction, IndexedDB `SyncOutbox` + bounded retry backoff, Playwright hosting-header E2E suite, and deterministic PWA precache verification.
 - **Multi-Page Studio & Localization**: 4-page Editorial Ink & Cobalt workspace (`Shopping Studio`, `Catalog & Deals`, `Budget & Insights`, `AI & Architecture`), EN/HI/TE/TA UI translation (`public/js/i18n.js`), and multi-currency formatting (`USD`, `INR`, `EUR`, `GBP`, `JPY`).
-- **T38 — Live Daily FX Rates (Implemented)**: Same-origin `/api/exchange-rates` Cloud Function (`open.er-api.com` with `4s` timeout and fallback), daily `localStorage` cache (`voice_shopping_fx_rates`), and automatic startup refresh with zero third-party browser requests.
+- **T38 — Live Daily FX Rates (Implemented)**: Direct browser `fetch` to `https://open.er-api.com/v6/latest/USD` in `cloud` mode (`connect-src` in `firebase.json`, `functions/index.js` also exports an unused `exchangeRates` endpoint), daily `localStorage` cache (`voice_shopping_fx_rates`), built-in fallback rates in `local` mode or offline, and explicit FX provenance/freshness evaluation (`fresh`, `cached`, `stale`, `built-in`).
+
+### M3 Enhancement Roadmap (8 Stages & Safeguards)
+
+| Stage | Status | Scope & Key Architecture |
+| --- | --- | --- |
+| **Stage 1** | Merged (PR #6) | Foundation & UI corrections (`LICENSE`, `CONTRIBUTING.md`, prompt-chip/pairing modal fixes, guide spotlight alignment). |
+| **Stage 2** | Current | **Regional Settings, Currency & Budget v2 Architecture**: Decoupled Market Region (`IN`, `US`, `GB`, `FR`, `DE`, `JP`), Display Currency override + `Use market currency` reset, independent Language selector, honest FX provenance/freshness (`FX_STALE_DAYS = 1`), and Budget v2 (`schemaVersion: 2`, native `amount`/`currency`/`region` + `fxSnapshot` + `capUsd`) ensuring zero-drift round-trips (e.g., `₹5,000` in `IN` -> `US` -> `IN` restores `₹5,000` exactly). |
+| **Stage 3** | Planned | Regionalized catalog pricing & unit/pack defaults (without breaking sample USD fallback transparency). |
+| **Stage 4** | Planned | Receipt redesign & export improvements. |
+| **Stage 5** | Planned | Homepage/dashboard & movable basket UX. |
+| **Stage 6** | Planned | Notifications & weekly offer engine. |
+| **Stage 7** | Planned | Cloud-sync roles & Firestore region/budget sync. |
+| **Stage 8** | Planned | Voice engine polish & Recipe-to-Cart. |
+
+**M3 Safeguards:** Preserve M1 security (strict CSP, literal DOM construction, UID-scoped storage), M2 features, Spark Plan ($0) compatibility, offline-first behavior, and zero-dependency Vanilla JS. Never fabricate FX rates, never silently convert missing rates as `1:1`, and never label cached, stale, or built-in fallback rates as live.
 
 ### Prioritized Phase 2 Backlog (High-ROI Vanilla JS Upgrades)
 

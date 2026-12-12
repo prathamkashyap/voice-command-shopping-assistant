@@ -1,11 +1,24 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BUILTIN_EXCHANGE_RATES,
   CURRENCIES,
+  REGIONS,
   TRANSLATIONS,
   applyExchangeRates,
+  convertCurrency,
+  evaluateFxFreshness,
+  formatCurrencyAmount,
   formatMoney,
+  formatRegionDate,
+  getAllRegions,
+  getCurrentExchangeRates,
+  getDefaultRegionForCurrency,
+  getRegionConfig,
+  loadStoredRegion,
   refreshDailyExchangeRates,
+  resetExchangeRatesToBuiltin,
+  saveStoredRegion,
   translate,
 } from '../public/js/i18n.js';
 
@@ -89,6 +102,16 @@ describe('i18n & Currency', () => {
       'explainNotFound',
       'explainPrefix',
       'dismissedSuggestionToast',
+      'regionLabel',
+      'currencyLabel',
+      'languageLabel',
+      'resetCurrencyBtn',
+      'fxFallbackNote',
+      'fxStaleNote',
+      'fxCachedNote',
+      'fxLiveNote',
+      'budgetOriginNote',
+      'sampleCatalogUsdNote',
     ];
 
     for (const key of stageKeys) {
@@ -133,6 +156,7 @@ describe('i18n & Currency', () => {
       assert.equal(fetchCount, 1);
       assert.equal(requestedUrl, 'https://open.er-api.com/v6/latest/USD');
       assert.equal(first.rates.INR, 86.25);
+      assert.equal(first.status, 'fresh');
       assert.equal(formatMoney(10, 'INR'), '₹862.50');
 
       const second = await refreshDailyExchangeRates({
@@ -143,8 +167,82 @@ describe('i18n & Currency', () => {
       });
       assert.equal(fetchCount, 1);
       assert.equal(second.cached, true);
+      assert.equal(second.status, 'cached');
     } finally {
-      applyExchangeRates({ USD: 1, INR: 84.5, EUR: 0.92, GBP: 0.79, JPY: 152 });
+      resetExchangeRatesToBuiltin();
+    }
+  });
+
+  it('supports all 6 Market Regions, storage helpers, formatting, and zero-drift currency conversions', () => {
+    const regions = getAllRegions();
+    assert.deepEqual(regions.map(r => r.code), ['IN', 'US', 'GB', 'FR', 'DE', 'JP']);
+    assert.equal(REGIONS.IN.currency, 'INR');
+    assert.equal(getRegionConfig('in')?.code, 'IN');
+    assert.equal(getRegionConfig('unknown'), null);
+    assert.equal(getDefaultRegionForCurrency('GBP'), 'GB');
+    assert.equal(getDefaultRegionForCurrency('EUR'), 'FR');
+
+    const store = new Map();
+    const storage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    };
+    assert.equal(loadStoredRegion(storage), 'US');
+    assert.equal(saveStoredRegion('IN', storage), 'IN');
+    assert.equal(loadStoredRegion(storage), 'IN');
+    assert.equal(saveStoredRegion('XX', storage), null);
+
+    // Zero-drift same-currency conversion & null on missing/invalid rates
+    assert.equal(convertCurrency(5000, 'INR', 'INR'), 5000);
+    assert.equal(convertCurrency(100, 'USD', 'INR'), 8450);
+    assert.equal(convertCurrency(100, 'USD', 'XYZ'), null);
+    assert.equal(convertCurrency(-5, 'USD', 'INR'), null);
+
+    // Locale-aware currency & date formatting
+    const formattedInr = formatCurrencyAmount(5000, 'INR', { regionCode: 'IN' });
+    assert.ok(formattedInr.includes('5,000.00'));
+    assert.ok(formattedInr.includes('₹'));
+    const formattedDate = formatRegionDate('2026-12-11', { regionCode: 'US' });
+    assert.ok(formattedDate.includes('2026'));
+  });
+
+  it('evaluates FX freshness accurately and preserves cached rates on malformed/error responses', async () => {
+    const now = new Date('2026-12-11T12:00:00Z');
+    assert.equal(evaluateFxFreshness(null, { now }).status, 'built-in');
+    assert.equal(evaluateFxFreshness({ source: 'built-in', rates: BUILTIN_EXCHANGE_RATES }, { now }).isFallback, true);
+    assert.equal(evaluateFxFreshness({ source: 'open.er-api.com', date: '2026-12-11', rates: BUILTIN_EXCHANGE_RATES }, { now }).status, 'fresh');
+    assert.equal(evaluateFxFreshness({ source: 'open.er-api.com', date: '2026-12-10', rates: BUILTIN_EXCHANGE_RATES }, { now }).status, 'cached');
+    const stale = evaluateFxFreshness({ source: 'open.er-api.com', date: '2026-12-08', rates: BUILTIN_EXCHANGE_RATES }, { now });
+    assert.equal(stale.status, 'stale');
+    assert.equal(stale.isStale, true);
+
+    const store = new Map();
+    store.set('voice_shopping_fx_rates', JSON.stringify({
+      date: '2026-12-08',
+      base: 'USD',
+      rates: { USD: 1, INR: 85.5, EUR: 0.92, GBP: 0.79, JPY: 152 },
+      source: 'open.er-api.com',
+    }));
+    const storage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, v),
+    };
+
+    try {
+      const result = await refreshDailyExchangeRates({
+        runtimeMode: 'cloud',
+        fetchFn: async () => ({
+          ok: true,
+          json: async () => ({ result: 'error', 'error-type': 'unsupported-code' }),
+        }),
+        storage,
+        now,
+      });
+      assert.equal(result.status, 'stale');
+      assert.equal(result.isStale, true);
+      assert.equal(getCurrentExchangeRates().rates.INR, 85.5);
+    } finally {
+      resetExchangeRatesToBuiltin();
     }
   });
 });
