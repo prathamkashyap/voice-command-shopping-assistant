@@ -144,6 +144,12 @@ firebase deploy --only hosting,firestore:rules
 
 ---
 
+## Security
+
+For supported versions and instructions on privately reporting security vulnerabilities, see [SECURITY.md](SECURITY.md).
+
+---
+
 ## Contributing
 
 Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, parser-parity rules, and required checks.
