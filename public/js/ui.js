@@ -1,4 +1,4 @@
-import { CURRENCIES, convertFromUsd, formatMessage, formatMoney, getCurrencyConfig, translate } from './i18n.js';
+import { CURRENCIES, evaluateFxFreshness, formatCurrencyAmount, formatMessage, formatMoney, getCurrencyConfig, getRegionConfig, loadStoredRegion, saveStoredRegion, translate } from './i18n.js';
 import { icon } from './icons.js';
 
 export class UI {
@@ -34,7 +34,10 @@ export class UI {
     this._statusResetTimer = null;
     this.activePage = 'studio';
     this.currentLanguage = localStorage.getItem('voice_shopping_lang') || 'en-US';
-    this.currentCurrency = localStorage.getItem('voice_shopping_currency') || 'USD';
+    this.currentRegion = loadStoredRegion();
+    const storedCurrency = localStorage.getItem('voice_shopping_currency');
+    this.currentCurrency = (storedCurrency && CURRENCIES[storedCurrency]) ? storedCurrency : getRegionConfig(this.currentRegion).currency;
+    this._fxMeta = null;
     this.catalogSearch = '';
     this.catalogOrganicOnly = false;
     this.catalogDealsOnly = false;
@@ -56,7 +59,10 @@ export class UI {
         const numeric = Number(val);
         if (Number.isFinite(numeric) && numeric > 0) {
           try {
-            engine?.setBudgetCap?.(numeric, this.currentCurrency);
+            engine?.setBudgetCap?.(numeric, this.currentCurrency, {
+              region: this.currentRegion,
+              fxMeta: this._fxMeta
+            });
           } catch (err) {
             this.showToast(err.message, 'warning');
           }
@@ -64,6 +70,7 @@ export class UI {
           engine?.clearBudgetCap?.();
         }
       }
+      this.syncBudgetOriginNote();
       this.updateCartSummary();
       this.renderSuggestions();
       this.app?.recommendationEngine?.refreshWeeklyPlanDerivedTotals?.({
@@ -142,6 +149,8 @@ export class UI {
 
   render() {
     this.syncBudgetCapInput();
+    this.syncBudgetOriginNote();
+    this.updateCurrencyResetButton();
     this.renderShoppingList();
     this.renderReplenishmentReminders();
     this.renderSuggestions();
@@ -1211,6 +1220,10 @@ export class UI {
   }
 
   initLanguageAndCurrency() {
+    const regionSelect = document.getElementById('regionSelect');
+    if (regionSelect) {
+      regionSelect.value = this.currentRegion;
+    }
     const langSelect = document.getElementById('language');
     if (langSelect) {
       langSelect.value = this.currentLanguage;
@@ -1220,6 +1233,9 @@ export class UI {
       currencySelect.value = this.currentCurrency;
     }
     this.applyLanguage(this.currentLanguage);
+    this.updateCurrencyResetButton();
+    this.updateFxBadge();
+    this.syncBudgetOriginNote();
   }
 
   formatPrice(usdAmount) {
@@ -1245,6 +1261,8 @@ export class UI {
     if (!this.app?.voiceRecognition?.isListening) {
       this.setStatus('idle');
     }
+    this.updateFxBadge();
+    this.syncBudgetOriginNote();
     if (this.app?.shoppingList) {
       this.renderReplenishmentReminders();
       this.renderSuggestions();
@@ -1259,6 +1277,41 @@ export class UI {
     }
   }
 
+  setRegion(regionCode) {
+    const regionCfg = getRegionConfig(regionCode);
+    this.currentRegion = saveStoredRegion(regionCfg.code);
+    const regionSelect = document.getElementById('regionSelect');
+    if (regionSelect) {
+      regionSelect.value = this.currentRegion;
+    }
+    this.currentCurrency = regionCfg.currency;
+    try {
+      localStorage.setItem('voice_shopping_currency', this.currentCurrency);
+    } catch {
+      // Ignore storage errors
+    }
+    const currencySelect = document.getElementById('currencySelect');
+    if (currencySelect) {
+      currencySelect.value = this.currentCurrency;
+    }
+    this.updateCurrencyResetButton();
+    this.updateFxBadge();
+    this.syncBudgetCapInput({ force: true });
+    this.render();
+  }
+
+  resetCurrencyToRegion() {
+    const regionCfg = getRegionConfig(this.currentRegion);
+    this.setCurrency(regionCfg.currency);
+  }
+
+  updateCurrencyResetButton() {
+    const resetBtn = document.getElementById('resetCurrencyBtn');
+    if (!resetBtn) return;
+    const regionCfg = getRegionConfig(this.currentRegion);
+    resetBtn.hidden = this.currentCurrency === regionCfg.currency;
+  }
+
   setCurrency(currencyCode) {
     this.currentCurrency = CURRENCIES[currencyCode] ? currencyCode : 'USD';
     try {
@@ -1266,24 +1319,59 @@ export class UI {
     } catch {
       // Ignore storage errors
     }
+    const currencySelect = document.getElementById('currencySelect');
+    if (currencySelect) {
+      currencySelect.value = this.currentCurrency;
+    }
+    this.updateCurrencyResetButton();
     this.updateFxBadge();
     this.syncBudgetCapInput({ force: true });
     this.render();
+  }
+
+  syncBudgetOriginNote() {
+    const el = document.getElementById('budgetOriginNote');
+    if (!el) return;
+    const cap = this.app?.recommendationEngine?.getBudgetCap?.();
+    if (!cap || (cap.currency === this.currentCurrency && (!cap.region || cap.region === this.currentRegion))) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    const originRegion = cap.region || this.currentRegion;
+    const formatted = formatCurrencyAmount(cap.amount, cap.currency, { regionCode: originRegion });
+    el.hidden = false;
+    el.textContent = formatMessage('budgetOriginNote', {
+      amount: formatted,
+      currency: cap.currency,
+      region: originRegion,
+    }, this.currentLanguage);
   }
 
   updateFxBadge(fxMeta = null) {
     if (fxMeta) this._fxMeta = fxMeta;
     const el = document.getElementById('fxRateNote');
     if (!el) return;
+    el.classList.remove('is-stale', 'is-fallback');
     const cfg = CURRENCIES[this.currentCurrency] || CURRENCIES.USD;
     if (cfg.code === 'USD') {
       el.textContent = '';
       return;
     }
-    const sourceLabel = this._fxMeta?.source === 'open.er-api.com'
-      ? `Live ${this._fxMeta.date}`
-      : `Daily rate (${this._fxMeta?.date || 'cached'})`;
-    el.textContent = `1 USD = ${cfg.symbol}${cfg.rate.toFixed(cfg.decimals)} • ${sourceLabel}`;
+    const freshness = evaluateFxFreshness(this._fxMeta);
+    let statusLabel;
+    if (freshness.status === 'fresh') {
+      statusLabel = formatMessage('fxLiveNote', { date: freshness.date }, this.currentLanguage);
+    } else if (freshness.status === 'cached') {
+      statusLabel = formatMessage('fxCachedNote', { date: freshness.date }, this.currentLanguage);
+    } else if (freshness.status === 'stale') {
+      statusLabel = formatMessage('fxStaleNote', { date: freshness.date }, this.currentLanguage);
+      el.classList.add('is-stale');
+    } else {
+      statusLabel = translate('fxFallbackNote', this.currentLanguage);
+      el.classList.add('is-fallback');
+    }
+    el.textContent = `1 USD = ${cfg.symbol}${cfg.rate.toFixed(cfg.decimals)} • ${statusLabel}`;
   }
 
   setPage(pageName) {

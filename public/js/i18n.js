@@ -6,6 +6,70 @@ export const CURRENCIES = {
   JPY: { code: 'JPY', symbol: '¥', rate: 152, decimals: 0, label: 'JPY (¥)' },
 };
 
+export const BUILTIN_EXCHANGE_RATES = Object.freeze({
+  USD: 1,
+  INR: 84.5,
+  EUR: 0.92,
+  GBP: 0.79,
+  JPY: 152,
+});
+
+export const REGIONS = {
+  IN: { code: 'IN', name: 'India', currency: 'INR', locale: 'en-IN' },
+  US: { code: 'US', name: 'United States', currency: 'USD', locale: 'en-US' },
+  GB: { code: 'GB', name: 'United Kingdom', currency: 'GBP', locale: 'en-GB' },
+  FR: { code: 'FR', name: 'France', currency: 'EUR', locale: 'fr-FR' },
+  DE: { code: 'DE', name: 'Germany', currency: 'EUR', locale: 'de-DE' },
+  JP: { code: 'JP', name: 'Japan', currency: 'JPY', locale: 'ja-JP' },
+};
+
+export const DEFAULT_REGION = 'US';
+export const REGION_STORAGE_KEY = 'voice_shopping_region';
+export const FX_STALE_DAYS = 1;
+
+export function getRegionConfig(regionCode) {
+  if (!regionCode || typeof regionCode !== 'string') return null;
+  const normalized = regionCode.trim().toUpperCase();
+  return REGIONS[normalized] || null;
+}
+
+export function getAllRegions() {
+  return Object.values(REGIONS);
+}
+
+export function getDefaultRegionForCurrency(currencyCode) {
+  const code = typeof currencyCode === 'string' ? currencyCode.trim().toUpperCase() : '';
+  const map = {
+    INR: 'IN',
+    USD: 'US',
+    GBP: 'GB',
+    EUR: 'FR',
+    JPY: 'JP',
+  };
+  return map[code] || null;
+}
+
+export function loadStoredRegion(storage = globalThis.localStorage) {
+  try {
+    const raw = storage?.getItem?.(REGION_STORAGE_KEY);
+    const cfg = getRegionConfig(raw);
+    return cfg ? cfg.code : DEFAULT_REGION;
+  } catch {
+    return DEFAULT_REGION;
+  }
+}
+
+export function saveStoredRegion(regionCode, storage = globalThis.localStorage) {
+  const cfg = getRegionConfig(regionCode);
+  if (!cfg) return null;
+  try {
+    storage?.setItem?.(REGION_STORAGE_KEY, cfg.code);
+  } catch {
+    // Ignore storage errors
+  }
+  return cfg.code;
+}
+
 export function getCurrencyConfig(currencyCode = 'USD', rates = CURRENCIES) {
   if (!currencyCode || typeof currencyCode !== 'string' || !rates || typeof rates !== 'object') {
     return null;
@@ -33,10 +97,65 @@ export function convertFromUsd(usdAmount, currencyCode = 'USD', rates = CURRENCI
   return Number((num * Number(cfg.rate)).toFixed(cfg.decimals ?? 2));
 }
 
+export function convertCurrency(amount, fromCurrency = 'USD', toCurrency = 'USD', rates = CURRENCIES) {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num < 0) return null;
+  const fromCfg = getCurrencyConfig(fromCurrency, rates);
+  const toCfg = getCurrencyConfig(toCurrency, rates);
+  if (!fromCfg || !toCfg) return null;
+  if (fromCurrency === toCurrency) {
+    return Number(num.toFixed(toCfg.decimals ?? 2));
+  }
+  const usd = num / Number(fromCfg.rate);
+  if (!Number.isFinite(usd) || usd < 0) return null;
+  return Number((usd * Number(toCfg.rate)).toFixed(toCfg.decimals ?? 2));
+}
+
 export function formatMoney(usdAmount, currencyCode = 'USD') {
   const cfg = CURRENCIES[currencyCode] || CURRENCIES.USD;
   const amount = (Number(usdAmount) || 0) * cfg.rate;
   return `${cfg.symbol}${amount.toFixed(cfg.decimals)}`;
+}
+
+export function formatCurrencyAmount(
+  amount,
+  currencyCode = 'USD',
+  { regionCode = null, locale = null, useGrouping = true } = {}
+) {
+  const num = Number(amount);
+  const cfg = CURRENCIES[currencyCode] || CURRENCIES.USD;
+  const safeNum = Number.isFinite(num) ? num : 0;
+  const resolvedRegion = getRegionConfig(regionCode) || getRegionConfig(getDefaultRegionForCurrency(cfg.code));
+  const resolvedLocale = locale || resolvedRegion?.locale || 'en-US';
+  const decimals = cfg.decimals ?? 2;
+  try {
+    return new Intl.NumberFormat(resolvedLocale, {
+      style: 'currency',
+      currency: cfg.code,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+      useGrouping,
+    }).format(safeNum);
+  } catch {
+    return `${cfg.symbol}${safeNum.toFixed(decimals)}`;
+  }
+}
+
+export function formatRegionDate(dateInput, { regionCode = DEFAULT_REGION, locale = null, dateStyle = 'medium' } = {}) {
+  if (!dateInput) return '';
+  const resolvedRegion = getRegionConfig(regionCode) || REGIONS[DEFAULT_REGION];
+  const resolvedLocale = locale || resolvedRegion.locale || 'en-US';
+  const isIsoDateOnly = typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim());
+  const dateObj = isIsoDateOnly ? new Date(`${dateInput.trim()}T00:00:00Z`) : new Date(dateInput);
+  if (Number.isNaN(dateObj.getTime())) return String(dateInput);
+  try {
+    return new Intl.DateTimeFormat(resolvedLocale, {
+      dateStyle,
+      ...(isIsoDateOnly ? { timeZone: 'UTC' } : {}),
+    }).format(dateObj);
+  } catch {
+    return dateObj.toISOString().slice(0, 10);
+  }
 }
 
 export const TRANSLATIONS = {
@@ -157,6 +276,16 @@ export const TRANSLATIONS = {
     weeklyPlanApprovedToast: 'Approved weekly plan: added {added} item(s).',
     weeklyPlanSkippedToast: 'Skipped {skipped} item(s) already on your list.',
     weeklyPlanDismissedToast: 'Weekly shopping plan draft dismissed.',
+    regionLabel: 'Market Region',
+    currencyLabel: 'Display Currency',
+    languageLabel: 'Language',
+    resetCurrencyBtn: 'Use market currency',
+    fxFallbackNote: 'Built-in sample FX rates (not live)',
+    fxStaleNote: 'Stale FX rate from {date}',
+    fxCachedNote: 'Cached FX rate ({date})',
+    fxLiveNote: 'Live FX ({date})',
+    budgetOriginNote: 'Saved as {native} in {region} • converted via {source}',
+    sampleCatalogUsdNote: 'Catalog prices are sample USD estimates converted for display.',
   },
   'hi-IN': {
     brandTitle: 'वॉइस असिस्टेंट',
@@ -275,6 +404,16 @@ export const TRANSLATIONS = {
     weeklyPlanApprovedToast: 'साप्ताहिक प्लान स्वीकृत: {added} आइटम जोड़े गए।',
     weeklyPlanSkippedToast: 'सूची में पहले से मौजूद {skipped} आइटम छोड़े गए।',
     weeklyPlanDismissedToast: 'साप्ताहिक शॉपिंग प्लान ड्राफ्ट हटाया गया।',
+    regionLabel: 'बाज़ार क्षेत्र',
+    currencyLabel: 'प्रदर्शन मुद्रा',
+    languageLabel: 'भाषा',
+    resetCurrencyBtn: 'बाज़ार मुद्रा चुनें',
+    fxFallbackNote: 'अंतर्निहित नमूना FX दरें (लाइव नहीं)',
+    fxStaleNote: '{date} की पुरानी FX दर',
+    fxCachedNote: 'कैश की गई FX दर ({date})',
+    fxLiveNote: 'लाइव FX ({date})',
+    budgetOriginNote: '{region} में {native} के रूप में सहेजा गया • {source} द्वारा परिवर्तित',
+    sampleCatalogUsdNote: 'कैटलॉग कीमतें नमूना USD अनुमान हैं जिन्हें प्रदर्शन के लिए बदला गया है।',
   },
   'te-IN': {
     brandTitle: 'వాయిస్ అసిస్టెంట్',
@@ -393,6 +532,16 @@ export const TRANSLATIONS = {
     weeklyPlanApprovedToast: 'వారపు ప్లాన్ ఆమోదించబడింది: {added} వస్తువు(లు) జోడించబడ్డాయి.',
     weeklyPlanSkippedToast: 'జాబితాలో ఇప్పటికే ఉన్న {skipped} వస్తువు(లు) దాటవేయబడ్డాయి.',
     weeklyPlanDismissedToast: 'వారపు షాపింగ్ ప్లాన్ డ్రాఫ్ట్ తొలగించబడింది.',
+    regionLabel: 'మార్కెట్ ప్రాంతం',
+    currencyLabel: 'ప్రదర్శన కరెన్సీ',
+    languageLabel: 'భాష',
+    resetCurrencyBtn: 'మార్కెట్ కరెన్సీ వాడండి',
+    fxFallbackNote: 'అంతర్నిర్మిత నమూనా FX ధరలు (లైవ్ కాదు)',
+    fxStaleNote: '{date} నాటి పాత FX ధర',
+    fxCachedNote: 'క్యాష్ చేసిన FX ధర ({date})',
+    fxLiveNote: 'లైవ్ FX ({date})',
+    budgetOriginNote: '{region}లో {native}గా సేవ్ చేయబడింది • {source} ద్వారా మార్చబడింది',
+    sampleCatalogUsdNote: 'కేటలాగ్ ధరలు ప్రదర్శన కోసం మార్చబడిన నమూనా USD అంచనాలు.',
   },
   'ta-IN': {
     brandTitle: 'குரல் உதவியாளர்',
@@ -511,6 +660,16 @@ export const TRANSLATIONS = {
     weeklyPlanApprovedToast: 'வாரத் திட்டம் ஏற்கப்பட்டது: {added} பொருள்(கள்) சேர்க்கப்பட்டன.',
     weeklyPlanSkippedToast: 'பட்டியலில் ஏற்கனவே உள்ள {skipped} பொருள்(கள்) தவிர்க்கப்பட்டன.',
     weeklyPlanDismissedToast: 'வாராந்திர ஷாப்பிங் திட்ட வரைவு நிராகரிக்கப்பட்டது.',
+    regionLabel: 'சந்தைப் பகுதி',
+    currencyLabel: 'காட்சி நாணயம்',
+    languageLabel: 'மொழி',
+    resetCurrencyBtn: 'சந்தை நாணயத்தைப் பயன்படுத்து',
+    fxFallbackNote: 'உள்ளமைக்கப்பட்ட மாதிரி FX விகிதங்கள் (நேரலை அல்ல)',
+    fxStaleNote: '{date} அன்றைய பழைய FX விகிதம்',
+    fxCachedNote: 'சேமிக்கப்பட்ட FX விகிதம் ({date})',
+    fxLiveNote: 'நேரலை FX ({date})',
+    budgetOriginNote: '{region} இல் {native} ஆகச் சேமிக்கப்பட்டது • {source} வழியாக மாற்றப்பட்டது',
+    sampleCatalogUsdNote: 'பட்டியல் விலைகள் காட்சிக்காக மாற்றப்பட்ட மாதிரி USD மதிப்பீடுகள்.',
   },
 };
 
@@ -533,13 +692,101 @@ export function getTodayKey(now = new Date()) {
   return now.toISOString().slice(0, 10);
 }
 
+function hasValidRateMap(rates) {
+  if (!rates || typeof rates !== 'object' || Array.isArray(rates)) return false;
+  return Object.keys(CURRENCIES).some((code) => {
+    const next = Number(rates[code]);
+    return Number.isFinite(next) && next > 0;
+  });
+}
+
+export function getCurrentExchangeRates() {
+  return {
+    base: 'USD',
+    rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
+  };
+}
+
+export function resetExchangeRatesToBuiltin() {
+  for (const [code, rate] of Object.entries(BUILTIN_EXCHANGE_RATES)) {
+    if (CURRENCIES[code]) {
+      CURRENCIES[code].rate = rate;
+    }
+  }
+}
+
 export function applyExchangeRates(rates = {}) {
+  if (!hasValidRateMap(rates)) return false;
   for (const [code, cfg] of Object.entries(CURRENCIES)) {
     const next = Number(rates?.[code]);
     if (Number.isFinite(next) && next > 0) {
       cfg.rate = next;
     }
   }
+  return true;
+}
+
+export function getFxAgeDays(dateStr, now = new Date()) {
+  if (!dateStr || typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+    return null;
+  }
+  const thenMs = Date.parse(`${dateStr.trim()}T00:00:00Z`);
+  const todayMs = Date.parse(`${getTodayKey(now)}T00:00:00Z`);
+  if (!Number.isFinite(thenMs) || !Number.isFinite(todayMs)) return null;
+  return Math.max(0, Math.round((todayMs - thenMs) / 86400000));
+}
+
+export function evaluateFxFreshness(record, { now = new Date(), staleDays = FX_STALE_DAYS } = {}) {
+  if (!record || typeof record !== 'object' || !hasValidRateMap(record.rates)) {
+    return {
+      status: 'built-in',
+      isStale: false,
+      isFallback: true,
+      ageDays: null,
+      source: 'built-in',
+      date: getTodayKey(now),
+    };
+  }
+  const source = record.source || 'built-in';
+  const ageDays = getFxAgeDays(record.date, now);
+  if (source !== 'open.er-api.com') {
+    return {
+      status: 'built-in',
+      isStale: false,
+      isFallback: true,
+      ageDays,
+      source,
+      date: record.date || getTodayKey(now),
+    };
+  }
+  if (ageDays === 0) {
+    return {
+      status: record.cached ? 'cached' : 'fresh',
+      isStale: false,
+      isFallback: false,
+      ageDays: 0,
+      source,
+      date: record.date,
+    };
+  }
+  if (ageDays !== null && ageDays <= staleDays) {
+    return {
+      status: 'cached',
+      isStale: false,
+      isFallback: false,
+      ageDays,
+      source,
+      date: record.date,
+    };
+  }
+  return {
+    status: 'stale',
+    isStale: true,
+    isFallback: false,
+    ageDays,
+    source,
+    date: record.date,
+  };
 }
 
 export function loadCachedExchangeRates(storage = globalThis.localStorage) {
@@ -547,7 +794,7 @@ export function loadCachedExchangeRates(storage = globalThis.localStorage) {
     const raw = storage?.getItem(FX_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || !parsed.rates) return null;
+    if (!parsed || typeof parsed !== 'object' || !hasValidRateMap(parsed.rates)) return null;
     return parsed;
   } catch {
     return null;
@@ -566,15 +813,20 @@ export async function refreshDailyExchangeRates({
     applyExchangeRates(cached.rates);
   }
   if (cached?.date === today && cached?.source === 'open.er-api.com') {
-    return { ...cached, cached: true };
+    const record = { ...cached, cached: true };
+    return { ...record, ...evaluateFxFreshness(record, { now }) };
   }
   if (runtimeMode !== 'cloud' || typeof fetchFn !== 'function') {
-    return cached || {
-      date: today,
-      base: 'USD',
-      rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
-      source: 'built-in',
-    };
+    const baseRecord = cached
+      ? { ...cached, cached: true }
+      : {
+          date: today,
+          base: 'USD',
+          rates: { ...BUILTIN_EXCHANGE_RATES },
+          source: 'built-in',
+          cached: false,
+        };
+    return { ...baseRecord, ...evaluateFxFreshness(baseRecord, { now }) };
   }
   try {
     const response = await fetchFn('https://open.er-api.com/v6/latest/USD', {
@@ -582,28 +834,33 @@ export async function refreshDailyExchangeRates({
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
-    if (payload?.rates) {
+    if (payload?.result !== 'error' && hasValidRateMap(payload?.rates)) {
       applyExchangeRates(payload.rates);
       const record = {
         date: today,
         base: 'USD',
         rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
         source: 'open.er-api.com',
+        cached: false,
       };
       try {
         storage?.setItem(FX_CACHE_KEY, JSON.stringify(record));
       } catch {
         // Ignore storage quota errors
       }
-      return record;
+      return { ...record, ...evaluateFxFreshness(record, { now }) };
     }
   } catch {
-    // Keep cached or built-in fallback rates when offline
+    // Keep cached or built-in fallback rates when offline or malformed
   }
-  return cached || {
-    date: today,
-    base: 'USD',
-    rates: Object.fromEntries(Object.entries(CURRENCIES).map(([k, v]) => [k, v.rate])),
-    source: 'built-in',
-  };
+  const fallbackRecord = cached
+    ? { ...cached, cached: true }
+    : {
+        date: today,
+        base: 'USD',
+        rates: { ...BUILTIN_EXCHANGE_RATES },
+        source: 'built-in',
+        cached: false,
+      };
+  return { ...fallbackRecord, ...evaluateFxFreshness(fallbackRecord, { now }) };
 }

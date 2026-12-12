@@ -990,6 +990,54 @@ describe('RecommendationEngine', () => {
     assert.equal(signedOutEngine.getBudgetCapUsd(), 50);
   });
 
+  it('preserves Budget v2 native amount across region switches, FX refreshes, and M2/legacy migrations', async () => {
+    const { applyExchangeRates, resetExchangeRatesToBuiltin } = await import('../public/js/i18n.js');
+
+    try {
+      // 1. Set ₹5,000 in IN -> verify schemaVersion 2 & exact round-trip across FX rate changes
+      const v2Engine = new RecommendationEngine({ getAll: () => [] }, catalog);
+      const saved = v2Engine.setBudgetCap(5000, 'INR', {
+        region: 'IN',
+        fxMeta: { source: 'open.er-api.com', date: '2026-12-11', status: 'fresh' },
+        now: Date.parse('2026-12-11T10:00:00Z'),
+      });
+      assert.equal(saved.schemaVersion, 2);
+      assert.equal(saved.amount, 5000);
+      assert.equal(saved.currency, 'INR');
+      assert.equal(saved.region, 'IN');
+      assert.equal(saved.fxSnapshot.source, 'open.er-api.com');
+
+      // Switch to US (USD) with updated FX rate, then back to IN (INR) -> restores ₹5,000.00 exactly
+      applyExchangeRates({ INR: 85.0 });
+      const usdView = v2Engine.getBudgetCapInCurrency('USD');
+      assert.equal(usdView, 58.82);
+      assert.equal(v2Engine.getBudgetCapInCurrency('INR'), 5000);
+
+      // Reload from localStorage -> still ₹5,000
+      const reloaded = new RecommendationEngine({ getAll: () => [] }, catalog);
+      assert.equal(reloaded.getBudgetCap().amount, 5000);
+      assert.equal(reloaded.getBudgetCap().region, 'IN');
+      assert.equal(reloaded.getBudgetCapInCurrency('INR'), 5000);
+
+      // 2. M2 object migration (without schemaVersion)
+      storage.voice_shopping_budget_cap = JSON.stringify({
+        capUsd: 50,
+        enteredAmount: 4225,
+        enteredCurrency: 'INR',
+        updatedAt: 1700000000000,
+      });
+      const m2Migrated = new RecommendationEngine({ getAll: () => [] }, catalog);
+      const m2Cap = m2Migrated.getBudgetCap();
+      assert.equal(m2Cap.schemaVersion, 2);
+      assert.equal(m2Cap.amount, 4225);
+      assert.equal(m2Cap.currency, 'INR');
+      assert.equal(m2Cap.region, 'IN');
+      assert.equal(m2Cap.fxSnapshot.source, 'm2-migration');
+    } finally {
+      resetExchangeRatesToBuiltin();
+    }
+  });
+
   it('computes transparent getBudgetSummary distinguishing total, completed, remaining, and unpriced items', () => {
     const items = [
       { id: '1', name: 'Milk', category: 'Dairy', quantity: 2, unit: '1L', productId: 1, completed: false }, // $6.98

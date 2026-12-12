@@ -119,19 +119,32 @@
 
         <div class="rail-selects-row">
           <div class="language-select">
-            <label for="currencySelect" class="sr-only">Currency</label>
-            <select id="currencySelect" title="Display currency">
+            <label for="regionSelect" class="rail-select-label" data-i18n="regionLabel">Market Region</label>
+            <select id="regionSelect" title="Market region" aria-label="Market region">
+              <option value="US">US — United States ($)</option>
+              <option value="IN">IN — India (₹)</option>
+              <option value="GB">GB — United Kingdom (£)</option>
+              <option value="FR">FR — France (€)</option>
+              <option value="DE">DE — Germany (€)</option>
+              <option value="JP">JP — Japan (¥)</option>
+            </select>
+          </div>
+
+          <div class="language-select">
+            <label for="currencySelect" class="rail-select-label" data-i18n="currencyLabel">Display Currency</label>
+            <select id="currencySelect" title="Display currency" aria-label="Display currency">
               <option value="USD">USD ($)</option>
               <option value="INR">INR (₹)</option>
               <option value="EUR">EUR (€)</option>
               <option value="GBP">GBP (£)</option>
               <option value="JPY">JPY (¥)</option>
             </select>
+            <button type="button" id="resetCurrencyBtn" class="btn-link-reset" data-i18n="resetCurrencyBtn" hidden>Reset to region default</button>
           </div>
 
           <div class="language-select">
-            <label for="language" class="sr-only">Voice and UI language</label>
-            <select id="language" title="Speech recognition and UI language">
+            <label for="language" class="rail-select-label" data-i18n="languageLabel">Language</label>
+            <select id="language" title="Speech recognition and UI language" aria-label="Voice and UI language">
               <option value="en-US">EN (US)</option>
               <option value="hi-IN">HI (हिंदी)</option>
               <option value="te-IN">TE (తెలుగు)</option>
@@ -264,7 +277,9 @@
               <span class="budget-remaining" id="budgetRemaining" data-i18n="noCapSet">No cap set</span>
             </div>
             <div class="fx-rate-note" id="fxRateNote"></div>
+            <div class="budget-origin-note" id="budgetOriginNote" hidden></div>
             <div class="budget-unpriced-note" id="budgetUnpricedNote" hidden></div>
+            <div class="sample-catalog-note" id="sampleCatalogUsdNote" data-i18n="sampleCatalogUsdNote">Sample catalog prices are USD-based estimates converted at the active FX rate.</div>
           </section>
         </div>
 

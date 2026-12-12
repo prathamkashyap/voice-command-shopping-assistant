@@ -245,8 +245,14 @@ class App {
 
     // Theme toggle
     document.getElementById('themeToggle')?.addEventListener('click', () => this.ui.toggleTheme());
+    document.getElementById('regionSelect')?.addEventListener('change', (e) => {
+      this.ui.setRegion(e.target.value);
+    });
     document.getElementById('currencySelect')?.addEventListener('change', (e) => {
       this.ui.setCurrency(e.target.value);
+    });
+    document.getElementById('resetCurrencyBtn')?.addEventListener('click', () => {
+      this.ui.resetCurrencyToRegion();
     });
     document.querySelectorAll('.page-nav-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
