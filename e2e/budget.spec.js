@@ -125,3 +125,48 @@ test('Market Region switches preserve native ₹5,000 budget cap across US round
 
   expect(errors).toEqual([]);
 });
+
+test('regionalized catalog uses IN pack defaults and prices while keeping USD fallback transparent', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('__regional_catalog_e2e_init')) {
+      sessionStorage.setItem('__regional_catalog_e2e_init', '1');
+      localStorage.setItem('voice_shopping_tts', 'false');
+      localStorage.removeItem('voice_shopping_list');
+      localStorage.removeItem('voice_shopping_budget_cap');
+      localStorage.removeItem('voice_shopping_currency');
+      localStorage.removeItem('voice_shopping_region');
+    }
+  });
+
+  await page.goto('/');
+
+  // 1. Switch Market Region to India (IN) -> transparency note updates to mixed regional + USD fallback
+  await page.locator('#regionSelect').selectOption('IN');
+  await expect(page.locator('#sampleCatalogUsdNote')).toContainText('IN sample prices/packs');
+  await expect(page.locator('#sampleCatalogUsdNote')).toContainText('converted sample USD estimates');
+
+  // 2. Add Milk and Eggs -> uses IN regional pack size (Eggs 6 pcs) and regional price (₹66 + ₹48 = ₹114)
+  const command = page.getByRole('textbox', { name: 'Type command' });
+  await command.fill('add milk');
+  await command.press('Enter');
+  await command.fill('add eggs');
+  await command.press('Enter');
+
+  const eggsRow = page.locator('.list-item', { hasText: 'Eggs' });
+  await expect(eggsRow.locator('.item-unit')).toHaveText('6 pcs');
+  await expect(page.locator('#budgetTotal')).toHaveText('₹114.00');
+
+  // 3. Open Catalog & Deals -> Milk shows ₹66.00 (Amul), unlocalized item shows USD est. fallback badge
+  await page.locator('.page-nav-btn[data-page-target="catalog"]').click();
+  const milkCard = page.locator('.catalog-card').filter({
+    has: page.locator('.product-name', { hasText: /^Milk$/ }),
+  }).first();
+  await expect(milkCard).toContainText('Amul');
+  await expect(milkCard.locator('.product-price')).toContainText('₹66.00');
+  await expect(page.locator('.catalog-fallback-badge').first()).toBeVisible();
+
+  expect(errors).toEqual([]);
+});

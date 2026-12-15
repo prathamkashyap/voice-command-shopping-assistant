@@ -1,12 +1,121 @@
+import { convertToUsd, getRegionConfig, DEFAULT_REGION } from './i18n.js';
+
 export class ProductCatalog {
-  constructor() {
+  constructor({ region = DEFAULT_REGION } = {}) {
     this.products = [];
+    this.currentRegion = getRegionConfig(region)?.code || DEFAULT_REGION;
+  }
+
+  setRegion(regionCode) {
+    const cfg = getRegionConfig(regionCode);
+    this.currentRegion = cfg ? cfg.code : DEFAULT_REGION;
+    return this.currentRegion;
+  }
+
+  getRegion() {
+    return this.currentRegion;
   }
 
   async load() {
     const response = await fetch('/data/products.json');
     if (!response.ok) throw new Error('Failed to load products');
     this.products = await response.json();
+  }
+
+  getRegionalOffer(product, regionCode = this.currentRegion) {
+    const resolvedRegion = getRegionConfig(regionCode)?.code || this.currentRegion || DEFAULT_REGION;
+    if (!product || typeof product !== 'object') {
+      return {
+        region: resolvedRegion,
+        price: null,
+        currency: 'USD',
+        priceUsd: null,
+        size: 'pcs',
+        brand: '',
+        pricingSource: 'sample-usd-fallback',
+        isSampleUsdFallback: true,
+      };
+    }
+
+    const regionalEntry = product.regional?.[resolvedRegion];
+    const hasValidRegionalPrice = regionalEntry &&
+      typeof regionalEntry === 'object' &&
+      typeof regionalEntry.price === 'number' &&
+      Number.isFinite(regionalEntry.price) &&
+      regionalEntry.price >= 0 &&
+      typeof regionalEntry.currency === 'string';
+
+    if (hasValidRegionalPrice) {
+      const convertedUsd = convertToUsd(regionalEntry.price, regionalEntry.currency);
+      if (convertedUsd !== null && Number.isFinite(convertedUsd)) {
+        return {
+          region: resolvedRegion,
+          price: Number(regionalEntry.price.toFixed(2)),
+          currency: regionalEntry.currency,
+          priceUsd: Number(convertedUsd.toFixed(6)),
+          size: (typeof regionalEntry.size === 'string' && regionalEntry.size.trim())
+            ? regionalEntry.size.trim()
+            : (product.size || 'pcs'),
+          brand: (typeof regionalEntry.brand === 'string' && regionalEntry.brand.trim())
+            ? regionalEntry.brand.trim()
+            : (product.brand || ''),
+          pricingSource: 'regional-sample',
+          isSampleUsdFallback: false,
+        };
+      }
+    }
+
+    const basePrice = typeof product.price === 'number' && Number.isFinite(product.price) && product.price >= 0
+      ? Number(product.price.toFixed(2))
+      : null;
+
+    return {
+      region: resolvedRegion,
+      price: basePrice,
+      currency: 'USD',
+      priceUsd: basePrice,
+      size: product.size || 'pcs',
+      brand: product.brand || '',
+      pricingSource: 'sample-usd-fallback',
+      isSampleUsdFallback: true,
+    };
+  }
+
+  getEffectivePriceUsd(product, regionCode = this.currentRegion) {
+    return this.getRegionalOffer(product, regionCode).priceUsd;
+  }
+
+  getDefaultSize(product, regionCode = this.currentRegion) {
+    return this.getRegionalOffer(product, regionCode).size;
+  }
+
+  getEffectiveBrand(product, regionCode = this.currentRegion) {
+    return this.getRegionalOffer(product, regionCode).brand;
+  }
+
+  getCatalogPricingSummary(regionCode = this.currentRegion) {
+    const resolvedRegion = getRegionConfig(regionCode)?.code || this.currentRegion || DEFAULT_REGION;
+    let regionalCount = 0;
+    let fallbackCount = 0;
+    for (const product of this.products) {
+      const offer = this.getRegionalOffer(product, resolvedRegion);
+      if (offer.isSampleUsdFallback) {
+        fallbackCount += 1;
+      } else {
+        regionalCount += 1;
+      }
+    }
+    const total = this.products.length;
+    const mode = regionalCount === 0
+      ? 'sample-usd'
+      : (fallbackCount === 0 ? 'regional' : 'mixed');
+    return {
+      region: resolvedRegion,
+      total,
+      regionalCount,
+      fallbackCount,
+      mode,
+    };
   }
 
   findBestMatch(query) {
@@ -45,7 +154,7 @@ export class ProductCatalog {
     return bestMatch;
   }
 
-  search(filters = {}) {
+  search(filters = {}, regionCode = this.currentRegion) {
     let results = [...this.products];
 
     if (filters.query) {
@@ -58,7 +167,10 @@ export class ProductCatalog {
 
     if (filters.brand) {
       const brand = filters.brand.toLowerCase();
-      results = results.filter(p => p.brand.toLowerCase().includes(brand));
+      results = results.filter(p => {
+        const effectiveBrand = this.getEffectiveBrand(p, regionCode).toLowerCase();
+        return effectiveBrand.includes(brand) || (p.brand || '').toLowerCase().includes(brand);
+      });
     }
 
     if (filters.category) {
@@ -67,14 +179,21 @@ export class ProductCatalog {
     }
 
     if (filters.maxPrice !== null && filters.maxPrice !== undefined) {
-      results = results.filter(p => p.price <= filters.maxPrice);
+      results = results.filter(p => {
+        const priceUsd = this.getEffectivePriceUsd(p, regionCode);
+        return typeof priceUsd === 'number' && priceUsd <= filters.maxPrice;
+      });
     }
 
     if (filters.isOrganic) {
       results = results.filter(p => p.keywords.some(k => k.toLowerCase().includes('organic')));
     }
 
-    return results.sort((a, b) => a.price - b.price);
+    return results.sort((a, b) => {
+      const priceA = this.getEffectivePriceUsd(a, regionCode) ?? Number.POSITIVE_INFINITY;
+      const priceB = this.getEffectivePriceUsd(b, regionCode) ?? Number.POSITIVE_INFINITY;
+      return priceA - priceB;
+    });
   }
 
   getSubstitutes(productName) {
@@ -153,6 +272,13 @@ export class ProductCatalog {
       kgs: { dim: 'mass', factor: 1000 },
       kilogram: { dim: 'mass', factor: 1000 },
       kilograms: { dim: 'mass', factor: 1000 },
+      oz: { dim: 'mass', factor: 28.349523125 },
+      ounce: { dim: 'mass', factor: 28.349523125 },
+      ounces: { dim: 'mass', factor: 28.349523125 },
+      lb: { dim: 'mass', factor: 453.59237 },
+      lbs: { dim: 'mass', factor: 453.59237 },
+      pound: { dim: 'mass', factor: 453.59237 },
+      pounds: { dim: 'mass', factor: 453.59237 },
       ml: { dim: 'vol', factor: 1 },
       milliliter: { dim: 'vol', factor: 1 },
       milliliters: { dim: 'vol', factor: 1 },
@@ -161,20 +287,37 @@ export class ProductCatalog {
       liters: { dim: 'vol', factor: 1000 },
       litre: { dim: 'vol', factor: 1000 },
       litres: { dim: 'vol', factor: 1000 },
+      pt: { dim: 'vol', factor: 473.176473 },
+      pint: { dim: 'vol', factor: 473.176473 },
+      pints: { dim: 'vol', factor: 473.176473 },
+      qt: { dim: 'vol', factor: 946.352946 },
+      quart: { dim: 'vol', factor: 946.352946 },
+      quarts: { dim: 'vol', factor: 946.352946 },
+      gal: { dim: 'vol', factor: 3785.411784 },
+      gallon: { dim: 'vol', factor: 3785.411784 },
+      gallons: { dim: 'vol', factor: 3785.411784 },
+      pc: { dim: 'count', factor: 1 },
       pcs: { dim: 'count', factor: 1 },
       piece: { dim: 'count', factor: 1 },
       pieces: { dim: 'count', factor: 1 },
+      pack: { dim: 'count', factor: 1 },
+      packs: { dim: 'count', factor: 1 },
+      loaf: { dim: 'count', factor: 1 },
+      loaves: { dim: 'count', factor: 1 },
+      whole: { dim: 'count', factor: 1 },
       dozen: { dim: 'count', factor: 12 },
     };
     const info = map[rawUnit];
     return info ? { value: value * info.factor, dim: info.dim } : null;
   }
 
-  estimateItemPrice(item, product = null) {
+  estimateItemPrice(item, product = null, regionCode = this.currentRegion) {
     const matched = product ||
       (item?.productId ? this.getById(item.productId) : null) ||
       this.findBestMatch(item?.name);
-    if (!matched || typeof matched.price !== 'number') return null;
+    if (!matched) return null;
+    const offer = this.getRegionalOffer(matched, regionCode);
+    if (typeof offer.priceUsd !== 'number') return null;
 
     const qty = Number(item?.quantity) || 1;
     let itemMeasure = this.parseMeasure(`${qty} ${item?.unit || ''}`);
@@ -184,15 +327,15 @@ export class ProductCatalog {
         itemMeasure = { value: unitMeasure.value * qty, dim: unitMeasure.dim };
       }
     }
-    const packMeasure = this.parseMeasure(matched.size);
+    const packMeasure = this.parseMeasure(offer.size);
 
     if (itemMeasure && packMeasure && itemMeasure.dim === packMeasure.dim && packMeasure.value > 0) {
-      return Number(((itemMeasure.value / packMeasure.value) * matched.price).toFixed(2));
+      return Number(((itemMeasure.value / packMeasure.value) * offer.priceUsd).toFixed(6));
     }
-    return Number((matched.price * qty).toFixed(2));
+    return Number((offer.priceUsd * qty).toFixed(6));
   }
 
-  getDeal(product) {
+  getDeal(product, regionCode = this.currentRegion) {
     if (!product) return null;
     const deals = {
       Water: { discountPct: 20, badge: '20% OFF' },
@@ -208,7 +351,12 @@ export class ProductCatalog {
     };
     const deal = deals[product.name];
     if (!deal) return null;
-    const originalPrice = Number((product.price / (1 - deal.discountPct / 100)).toFixed(2));
-    return { ...deal, originalPrice };
+    const offer = this.getRegionalOffer(product, regionCode);
+    const effectiveUsd = typeof offer.priceUsd === 'number' ? offer.priceUsd : product.price;
+    const originalPrice = Number((effectiveUsd / (1 - deal.discountPct / 100)).toFixed(2));
+    const originalNativePrice = !offer.isSampleUsdFallback && typeof offer.price === 'number'
+      ? Number((offer.price / (1 - deal.discountPct / 100)).toFixed(2))
+      : null;
+    return { ...deal, originalPrice, originalNativePrice };
   }
 }

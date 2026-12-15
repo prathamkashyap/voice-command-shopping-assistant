@@ -2214,6 +2214,17 @@ body {
   white-space: nowrap;
 }
 
+.catalog-fallback-badge {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
 .catalog-price-wrap {
   display: flex;
   align-items: baseline;

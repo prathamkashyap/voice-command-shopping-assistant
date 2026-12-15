@@ -150,6 +150,7 @@ export class UI {
   render() {
     this.syncBudgetCapInput();
     this.syncBudgetOriginNote();
+    this.syncSampleCatalogNote();
     this.updateCurrencyResetButton();
     this.renderShoppingList();
     this.renderReplenishmentReminders();
@@ -531,7 +532,7 @@ export class UI {
           </div>
         </div>
         <div class="suggestion-side">
-          <span class="suggestion-price">${this.escapeHtml(this.formatPrice(suggestion.product.price))}</span>
+          <span class="suggestion-price">${this.escapeHtml(this.formatCatalogPrice(suggestion.product))}</span>
           <div class="suggestion-actions">
             <button type="button" class="btn btn-primary btn-sm suggestion-action-btn">${icon('plus', 'ui-icon--sm')}<span>${this.escapeHtml(actionLabel)}</span></button>
             <button type="button" class="btn btn-ghost btn-sm suggestion-dismiss-btn" aria-label="${this.escapeHtml(dismissLabel)}: ${this.escapeHtml(suggestion.product.name)}">${this.escapeHtml(dismissLabel)}</button>
@@ -549,7 +550,7 @@ export class UI {
           name: suggestion.product.name,
           category: suggestion.product.category,
           quantity: 1,
-          unit: suggestion.product.size,
+          unit: this.app.productCatalog?.getDefaultSize?.(suggestion.product) || suggestion.product.size,
           productId: suggestion.product.id,
           completed: false
         };
@@ -581,6 +582,8 @@ export class UI {
     }
 
     for (const product of results) {
+      const displayBrand = this.app.productCatalog?.getEffectiveBrand?.(product) || product.brand;
+      const displaySize = this.app.productCatalog?.getDefaultSize?.(product) || product.size;
       const div = document.createElement('div');
       div.className = 'product-card';
       
@@ -588,9 +591,9 @@ export class UI {
         <div class="product-info">
           <div class="product-name">${this.escapeHtml(product.name)}</div>
           <div class="product-meta">
-            <span>${this.escapeHtml(product.brand)}</span>
+            <span>${this.escapeHtml(displayBrand)}</span>
             <span class="product-meta-dot" aria-hidden="true"></span>
-            <span>${this.escapeHtml(product.size)}</span>
+            <span>${this.escapeHtml(displaySize)}</span>
             <span class="product-meta-dot" aria-hidden="true"></span>
             <span>${this.escapeHtml(product.category)}</span>
           </div>
@@ -601,14 +604,14 @@ export class UI {
         </div>
       `;
 
-      div.querySelector('.product-price').textContent = this.formatPrice(product.price);
+      div.querySelector('.product-price').textContent = this.formatCatalogPrice(product);
       div.querySelector('button').addEventListener('click', () => {
         const newItem = {
           id: crypto.randomUUID(),
           name: product.name,
           category: product.category,
           quantity: 1,
-          unit: product.size,
+          unit: displaySize,
           productId: product.id,
           completed: false
         };
@@ -1232,14 +1235,46 @@ export class UI {
     if (currencySelect) {
       currencySelect.value = this.currentCurrency;
     }
+    this.app?.productCatalog?.setRegion?.(this.currentRegion);
     this.applyLanguage(this.currentLanguage);
     this.updateCurrencyResetButton();
     this.updateFxBadge();
     this.syncBudgetOriginNote();
+    this.syncSampleCatalogNote();
   }
 
   formatPrice(usdAmount) {
     return formatMoney(usdAmount, this.currentCurrency);
+  }
+
+  formatCatalogPrice(product, { useNative = true } = {}) {
+    const offer = this.app?.productCatalog?.getRegionalOffer?.(product, this.currentRegion);
+    if (useNative && offer && !offer.isSampleUsdFallback && this.currentCurrency === offer.currency && Number.isFinite(offer.price)) {
+      return formatCurrencyAmount(offer.price, offer.currency, { regionCode: this.currentRegion });
+    }
+    return this.formatPrice(offer?.priceUsd ?? product?.price ?? 0);
+  }
+
+  syncSampleCatalogNote() {
+    const el = document.getElementById('sampleCatalogUsdNote');
+    if (!el) return;
+    const summary = this.app?.productCatalog?.getCatalogPricingSummary?.(this.currentRegion);
+    if (!summary || summary.mode === 'sample-usd') {
+      el.textContent = translate('sampleCatalogUsdNote', this.currentLanguage);
+      return;
+    }
+    if (summary.mode === 'regional') {
+      el.textContent = formatMessage('catalogRegionalAllNote', {
+        total: summary.total,
+        region: summary.region,
+      }, this.currentLanguage);
+      return;
+    }
+    el.textContent = formatMessage('catalogRegionalMixedNote', {
+      regional: summary.regionalCount,
+      region: summary.region,
+      fallback: summary.fallbackCount,
+    }, this.currentLanguage);
   }
 
   applyLanguage(lang) {
@@ -1263,6 +1298,7 @@ export class UI {
     }
     this.updateFxBadge();
     this.syncBudgetOriginNote();
+    this.syncSampleCatalogNote();
     if (this.app?.shoppingList) {
       this.renderReplenishmentReminders();
       this.renderSuggestions();
@@ -1280,6 +1316,7 @@ export class UI {
   setRegion(regionCode) {
     const regionCfg = getRegionConfig(regionCode);
     this.currentRegion = saveStoredRegion(regionCfg.code);
+    this.app?.productCatalog?.setRegion?.(this.currentRegion);
     const regionSelect = document.getElementById('regionSelect');
     if (regionSelect) {
       regionSelect.value = this.currentRegion;
@@ -1434,9 +1471,20 @@ export class UI {
         (i) => i.productId === product.id || i.name.toLowerCase() === product.name.toLowerCase()
       );
       const inCartQty = existing ? existing.quantity : 0;
+      const offer = typeof this.app.productCatalog.getRegionalOffer === 'function'
+        ? this.app.productCatalog.getRegionalOffer(product, this.currentRegion)
+        : null;
+      const displayBrand = offer?.brand || product.brand;
+      const displaySize = offer?.size || product.size;
       const deal = typeof this.app.productCatalog.getDeal === 'function'
         ? this.app.productCatalog.getDeal(product)
         : null;
+      const isFallbackUsd = this.currentRegion !== 'US' && offer?.isSampleUsdFallback;
+      const originalPriceText = deal
+        ? (offer && !offer.isSampleUsdFallback && this.currentCurrency === offer.currency && Number.isFinite(deal.originalNativePrice)
+            ? formatCurrencyAmount(deal.originalNativePrice, offer.currency, { regionCode: this.currentRegion })
+            : this.formatPrice(deal.originalPrice))
+        : '';
 
       const card = document.createElement('div');
       card.className = 'card catalog-card';
@@ -1445,20 +1493,21 @@ export class UI {
           <div>
             <div class="product-name">${this.escapeHtml(product.name)}</div>
             <div class="product-meta">
-              <span>${this.escapeHtml(product.brand)}</span>
+              <span>${this.escapeHtml(displayBrand)}</span>
               <span class="product-meta-dot" aria-hidden="true"></span>
-              <span>${this.escapeHtml(product.size)}</span>
+              <span>${this.escapeHtml(displaySize)}</span>
             </div>
           </div>
           <div class="catalog-badges">
             ${deal ? `<span class="catalog-deal-badge">${this.escapeHtml(deal.badge)}</span>` : ''}
+            ${isFallbackUsd ? `<span class="catalog-fallback-badge">${this.escapeHtml(translate('sampleUsdFallbackBadge', this.currentLanguage))}</span>` : ''}
             <span class="catalog-tag">${this.escapeHtml(product.category)}</span>
           </div>
         </div>
         <div class="catalog-card-footer">
           <div class="catalog-price-wrap">
-            <span class="product-price">${this.escapeHtml(this.formatPrice(product.price))}</span>
-            ${deal ? `<span class="price-original">${this.escapeHtml(this.formatPrice(deal.originalPrice))}</span>` : ''}
+            <span class="product-price">${this.escapeHtml(this.formatCatalogPrice(product))}</span>
+            ${deal ? `<span class="price-original">${this.escapeHtml(originalPriceText)}</span>` : ''}
           </div>
           ${inCartQty > 0 ? `
             <div class="catalog-qty-stepper">
@@ -1488,7 +1537,7 @@ export class UI {
             name: product.name,
             category: product.category,
             quantity: 1,
-            unit: product.size,
+            unit: displaySize,
             productId: product.id,
             completed: false,
           };

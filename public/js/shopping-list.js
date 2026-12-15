@@ -259,7 +259,7 @@ export class ShoppingList {
         }
       }
     }
-    return Number(total.toFixed(2));
+    return Number(total.toFixed(6));
   }
 
   exportAsCSV() {

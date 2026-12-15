@@ -13,3 +13,4 @@ firebase-debug.log
 .firebase-emulator-*.json
 test-results/
 playwright-report/
+.firebase/

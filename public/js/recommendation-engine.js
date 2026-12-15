@@ -461,14 +461,33 @@ export class RecommendationEngine {
     }
   }
 
+  _getProductPriceUsd(product) {
+    const effective = this.productCatalog?.getEffectivePriceUsd?.(product);
+    if (typeof effective === 'number' && Number.isFinite(effective) && effective > 0) {
+      return effective;
+    }
+    return typeof product?.price === 'number' && Number.isFinite(product.price) && product.price > 0
+      ? product.price
+      : null;
+  }
+
+  _getProductSize(product) {
+    return this.productCatalog?.getDefaultSize?.(product) || product?.size || null;
+  }
+
+  _getProductBrand(product) {
+    return this.productCatalog?.getEffectiveBrand?.(product) || product?.brand || null;
+  }
+
   _resolveCatalogDetails(item) {
     if (!this.productCatalog) return { product: null, unitPrice: null, estimatedTotal: null };
     const product = item.productId != null && typeof this.productCatalog.getById === 'function'
       ? this.productCatalog.getById(item.productId)
       : (typeof this.productCatalog.findBestMatch === 'function' ? this.productCatalog.findBestMatch(item.name) : null);
 
-    const unitPrice = typeof product?.price === 'number' && Number.isFinite(product.price)
-      ? product.price
+    const effectivePrice = this._getProductPriceUsd(product);
+    const unitPrice = effectivePrice !== null
+      ? effectivePrice
       : (typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice) ? item.unitPrice : null);
 
     let estimatedTotal = null;
@@ -494,7 +513,7 @@ export class RecommendationEngine {
       name: String(item.name).trim(),
       category: item.category || product?.category || 'Other',
       quantity: normalizePositiveNumber(item.quantity, 1),
-      unit: item.unit ?? product?.size ?? null,
+      unit: item.unit ?? this._getProductSize(product) ?? null,
       unitPrice,
       estimatedTotal,
       timestamp: Number.isFinite(Number(item.timestamp)) ? Number(item.timestamp) : now,
@@ -1383,21 +1402,21 @@ export class RecommendationEngine {
       }
     }
 
-    estimatedTotalUsd = roundTo(estimatedTotalUsd, 2);
-    completedEstimatedTotalUsd = roundTo(completedEstimatedTotalUsd, 2);
-    remainingListEstimatedTotalUsd = roundTo(remainingListEstimatedTotalUsd, 2);
+    estimatedTotalUsd = roundTo(estimatedTotalUsd, 6);
+    completedEstimatedTotalUsd = roundTo(completedEstimatedTotalUsd, 6);
+    remainingListEstimatedTotalUsd = roundTo(remainingListEstimatedTotalUsd, 6);
 
     let status = 'no_cap';
     let headroomUsd = null;
     let overspendUsd = 0;
-    const normalizedCapUsd = explicitCap !== null ? roundTo(explicitCap, 2) : null;
+    const normalizedCapUsd = explicitCap !== null ? roundTo(explicitCap, 6) : null;
 
     if (explicitCap !== null) {
-      const diff = roundTo(explicitCap - estimatedTotalUsd, 2);
+      const diff = roundTo(explicitCap - estimatedTotalUsd, 6);
       if (diff < 0) {
         status = 'over_budget';
         headroomUsd = 0;
-        overspendUsd = roundTo(Math.abs(diff), 2);
+        overspendUsd = roundTo(Math.abs(diff), 6);
       } else if (diff <= explicitCap * nearLimitRatio) {
         status = 'near_limit';
         headroomUsd = diff;
@@ -1430,8 +1449,10 @@ export class RecommendationEngine {
     const parseMeasure = this.productCatalog?.parseMeasure?.bind(this.productCatalog);
     if (typeof parseMeasure !== 'function') return true;
 
-    const itemMeasure = parseMeasure(item.unit) || parseMeasure(currentProduct?.size);
-    const candMeasure = parseMeasure(candidateProduct?.size);
+    const currentSize = this._getProductSize(currentProduct);
+    const candidateSize = this._getProductSize(candidateProduct);
+    const itemMeasure = parseMeasure(item.unit) || parseMeasure(currentSize);
+    const candMeasure = parseMeasure(candidateSize);
 
     if (itemMeasure && candMeasure) {
       return itemMeasure.dim === candMeasure.dim;
@@ -1439,8 +1460,8 @@ export class RecommendationEngine {
     if (itemMeasure || candMeasure) {
       return false;
     }
-    const curSize = String(currentProduct?.size || '').toLowerCase().trim();
-    const candSize = String(candidateProduct?.size || '').toLowerCase().trim();
+    const curSize = String(currentSize || '').toLowerCase().trim();
+    const candSize = String(candidateSize || '').toLowerCase().trim();
     return Boolean(curSize && candSize && curSize === candSize);
   }
 
@@ -1468,9 +1489,10 @@ export class RecommendationEngine {
         || this.productCatalog.findBestMatch?.(item.name);
       if (!currentProduct) continue;
 
+      const currentFallbackPrice = this._getProductPriceUsd(currentProduct);
       const currentCostUsd = typeof this.productCatalog.estimateItemPrice === 'function'
         ? this.productCatalog.estimateItemPrice(item, currentProduct)
-        : (typeof currentProduct.price === 'number' ? currentProduct.price * normalizePositiveNumber(item.quantity, 1) : null);
+        : (currentFallbackPrice !== null ? currentFallbackPrice * normalizePositiveNumber(item.quantity, 1) : null);
       if (currentCostUsd === null || !Number.isFinite(currentCostUsd)) continue;
 
       const currentSubNames = new Set(
@@ -1497,9 +1519,10 @@ export class RecommendationEngine {
           name: candidate.name,
           productId: candidate.id
         };
+        const candidateFallbackPrice = this._getProductPriceUsd(candidate);
         const candidateCostUsd = typeof this.productCatalog.estimateItemPrice === 'function'
           ? this.productCatalog.estimateItemPrice(candidateItem, candidate)
-          : (typeof candidate.price === 'number' ? candidate.price * normalizePositiveNumber(item.quantity, 1) : null);
+          : (candidateFallbackPrice !== null ? candidateFallbackPrice * normalizePositiveNumber(item.quantity, 1) : null);
         if (candidateCostUsd === null || !Number.isFinite(candidateCostUsd)) continue;
 
         const savingsUsd = roundTo(currentCostUsd - candidateCostUsd, 2);
@@ -1672,9 +1695,7 @@ export class RecommendationEngine {
       if (entry.budgetFit && entry.budgetNote) {
         return { entry, index };
       }
-      const price = typeof entry.product?.price === 'number' && Number.isFinite(entry.product.price)
-        ? entry.product.price
-        : null;
+      const price = this._getProductPriceUsd(entry.product);
       let budgetFit;
       let budgetNote;
       if (price === null) {
@@ -2128,9 +2149,7 @@ export class RecommendationEngine {
   }
 
   _computeNormalizedUnitPrice(product) {
-    const price = typeof product?.price === 'number' && Number.isFinite(product.price) && product.price > 0
-      ? product.price
-      : null;
+    const price = this._getProductPriceUsd(product);
     if (price === null) {
       return { comparable: false, unitPriceUsd: null, unitLabel: null, dim: null, reason: 'Price unavailable' };
     }
@@ -2140,7 +2159,7 @@ export class RecommendationEngine {
       return { comparable: false, unitPriceUsd: null, unitLabel: null, dim: null, reason: 'Pack size parser unavailable' };
     }
 
-    const measure = parseMeasure(product?.size);
+    const measure = parseMeasure(this._getProductSize(product));
     if (!measure || !Number.isFinite(measure.value) || measure.value <= 0) {
       return {
         comparable: false,
@@ -2189,9 +2208,8 @@ export class RecommendationEngine {
   }
 
   _buildComparisonItem(product, { now = Date.now(), budgetSummary = null, remainingBudgetUsd = null } = {}) {
-    const priceUsd = typeof product?.price === 'number' && Number.isFinite(product.price) && product.price > 0
-      ? roundTo(product.price, 2)
-      : null;
+    const effectivePrice = this._getProductPriceUsd(product);
+    const priceUsd = effectivePrice !== null ? roundTo(effectivePrice, 2) : null;
     const unitInfo = this._computeNormalizedUnitPrice(product);
     const deal = typeof this.productCatalog?.getDeal === 'function'
       ? (this.productCatalog.getDeal(product) || null)
@@ -2234,9 +2252,9 @@ export class RecommendationEngine {
       product,
       id: product.id,
       name: product.name,
-      brand: product.brand || null,
+      brand: this._getProductBrand(product),
       category: product.category || null,
-      size: product.size || null,
+      size: this._getProductSize(product),
       priceUsd,
       unitPriceUsd: unitInfo.unitPriceUsd,
       unitLabel: unitInfo.unitLabel,
@@ -2714,9 +2732,7 @@ export class RecommendationEngine {
     const fitRank = { fits: 0, unpriced: 1, exceeds: 2 };
     const scored = [];
     for (const candidate of candidates.values()) {
-      const price = typeof candidate.product?.price === 'number' && Number.isFinite(candidate.product.price) && candidate.product.price > 0
-        ? candidate.product.price
-        : null;
+      const price = this._getProductPriceUsd(candidate.product);
 
       if (candidate.deal && candidate.actionType === 'add') {
         addSignal(candidate, 'deal', 24, formatMessage('reasonDeal', { badge: candidate.deal.badge, name: candidate.product.name }, lang), { deal: candidate.deal });
@@ -2884,9 +2900,7 @@ export class RecommendationEngine {
 
   _getWeeklyPlanSwaps(product, quantity, existingPlanKeys = new Set()) {
     if (!this.productCatalog || !product) return [];
-    const currentPrice = typeof product.price === 'number' && Number.isFinite(product.price) && product.price > 0
-      ? product.price
-      : null;
+    const currentPrice = this._getProductPriceUsd(product);
     if (currentPrice === null) return [];
 
     const catalogProducts = typeof this.productCatalog.getAll === 'function'
@@ -2905,7 +2919,8 @@ export class RecommendationEngine {
 
     const currentSubNames = new Set((product.substitutes || []).map(n => normalizeProductName(n)));
     const currentNameNorm = normalizeProductName(product.name);
-    const dummyItem = { name: product.name, productId: product.id, unit: product.size, quantity };
+    const currentSize = this._getProductSize(product);
+    const dummyItem = { name: product.name, productId: product.id, unit: currentSize, quantity };
 
     const options = [];
     for (const candidate of catalogProducts) {
@@ -2922,9 +2937,7 @@ export class RecommendationEngine {
       if (!isComparable) continue;
       if (!this._areMeasuresCompatible(dummyItem, product, candidate)) continue;
 
-      const candPrice = typeof candidate.price === 'number' && Number.isFinite(candidate.price) && candidate.price > 0
-        ? candidate.price
-        : null;
+      const candPrice = this._getProductPriceUsd(candidate);
       if (candPrice === null || candPrice >= currentPrice) continue;
 
       const savingsPerUnitUsd = roundTo(currentPrice - candPrice, 2);
@@ -2933,7 +2946,7 @@ export class RecommendationEngine {
         product: candidate,
         productId: candidate.id,
         name: candidate.name,
-        unit: candidate.size || product.size || 'pcs',
+        unit: this._getProductSize(candidate) || currentSize || 'pcs',
         unitPriceUsd: roundTo(candPrice, 2),
         savingsPerUnitUsd,
         savingsTotalUsd: roundTo(savingsPerUnitUsd * quantity, 2)
@@ -3095,10 +3108,9 @@ export class RecommendationEngine {
             estimatedQty = roundTo(avgQty, 2);
           }
         }
-        const resolvedUnit = resolvedProduct?.size || unit || 'pcs';
-        const rawPrice = typeof resolvedProduct?.price === 'number' && Number.isFinite(resolvedProduct.price) && resolvedProduct.price > 0
-          ? roundTo(resolvedProduct.price, 2)
-          : null;
+        const resolvedUnit = this._getProductSize(resolvedProduct) || unit || 'pcs';
+        const effectivePrice = this._getProductPriceUsd(resolvedProduct);
+        const rawPrice = effectivePrice !== null ? roundTo(effectivePrice, 2) : null;
 
         candidates.set(resolvedKey, {
           id: `plan_${resolvedKey}`,
@@ -3351,9 +3363,8 @@ export class RecommendationEngine {
     if (!replacement || !replacement.name) {
       throw new Error('Replacement product not found.');
     }
-    const repPrice = typeof replacement.price === 'number' && Number.isFinite(replacement.price) && replacement.price > 0
-      ? roundTo(replacement.price, 2)
-      : null;
+    const effectiveRepPrice = this._getProductPriceUsd(replacement);
+    const repPrice = effectiveRepPrice !== null ? roundTo(effectiveRepPrice, 2) : null;
     if (repPrice === null) {
       throw new Error('Replacement product must have a valid positive price.');
     }
@@ -3376,7 +3387,7 @@ export class RecommendationEngine {
     item.productKey = newKey;
     item.name = replacement.name;
     item.category = replacement.category || item.category;
-    item.unit = replacement.size || item.unit;
+    item.unit = this._getProductSize(replacement) || item.unit;
     item.unitPriceUsd = repPrice;
     item.estimatedTotalUsd = roundTo(repPrice * item.quantity, 2);
     const planKeys = new Set(this.weeklyPlan.items.map(entry => entry.productKey));
