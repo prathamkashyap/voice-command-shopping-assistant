@@ -1089,17 +1089,166 @@ export class UI {
     this._setModalVisibility(modal, Boolean(isOpen), '#closeArchModal');
   }
 
+  getExportOptions() {
+    return {
+      productCatalog: this.app?.productCatalog || null,
+      recommendationEngine: this.app?.recommendationEngine || null,
+      currency: this.currentCurrency,
+      region: this.currentRegion,
+      formatPrice: (usd) => this.formatPrice(usd)
+    };
+  }
+
+  setExportTab(tab = 'receipt') {
+    const valid = ['receipt', 'text', 'markdown', 'csv'];
+    this.activeExportTab = valid.includes(tab) ? tab : 'receipt';
+    document.querySelectorAll('.export-tab-btn').forEach((btn) => {
+      const isActive = btn.dataset.exportTab === this.activeExportTab;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+    });
+    this.renderExportPreview();
+  }
+
+  renderExportPreview() {
+    const receiptEl = document.getElementById('receiptPreview');
+    const textPreview = document.getElementById('exportTextPreview');
+    const options = this.getExportOptions();
+    const tab = this.activeExportTab || 'receipt';
+
+    if (tab === 'receipt') {
+      if (receiptEl) {
+        receiptEl.hidden = false;
+        this.renderReceiptPreview(receiptEl, options);
+      }
+      if (textPreview) textPreview.hidden = true;
+      return;
+    }
+
+    if (receiptEl) receiptEl.hidden = true;
+    if (textPreview) {
+      textPreview.hidden = false;
+      if (tab === 'markdown') {
+        textPreview.value = this.app.shoppingList.exportAsMarkdown(options);
+      } else if (tab === 'csv') {
+        textPreview.value = this.app.shoppingList.exportAsCSV(options) || 'Shopping list is empty.';
+      } else {
+        textPreview.value = this.app.shoppingList.exportAsText(options);
+      }
+    }
+  }
+
+  renderReceiptPreview(container, options = this.getExportOptions()) {
+    if (!container) return;
+    container.innerHTML = '';
+    const receipt = this.app.shoppingList.buildReceiptData(options);
+
+    if (receipt.totalItems === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'receipt-empty';
+      empty.textContent = 'Your shopping list is empty. Add items to generate a receipt.';
+      container.appendChild(empty);
+      return;
+    }
+
+    const header = document.createElement('div');
+    header.className = 'receipt-header';
+
+    const title = document.createElement('div');
+    title.className = 'receipt-store-title';
+    title.textContent = 'VOICE SHOPPING ASSISTANT';
+
+    const meta = document.createElement('div');
+    meta.className = 'receipt-meta';
+    meta.textContent = `${receipt.dateLabel} • ${receipt.region} (${receipt.currency})`;
+
+    header.append(title, meta);
+    container.appendChild(header);
+
+    const dividerTop = document.createElement('div');
+    dividerTop.className = 'receipt-divider';
+    container.appendChild(dividerTop);
+
+    const itemsWrap = document.createElement('div');
+    itemsWrap.className = 'receipt-items';
+
+    for (const item of receipt.items) {
+      const row = document.createElement('div');
+      row.className = `receipt-row${item.completed ? ' is-completed' : ''}`;
+
+      const left = document.createElement('div');
+      left.className = 'receipt-row-left';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'receipt-item-name';
+      nameEl.textContent = `${item.completed ? '✓ ' : ''}${item.name}`;
+
+      const qtyEl = document.createElement('span');
+      qtyEl.className = 'receipt-item-qty';
+      qtyEl.textContent = `${item.quantity}${item.unit ? ` ${item.unit}` : ''} • ${item.category}`;
+
+      left.append(nameEl, qtyEl);
+
+      const priceEl = document.createElement('span');
+      priceEl.className = 'receipt-row-price';
+      priceEl.textContent = item.formattedPrice || '—';
+
+      row.append(left, priceEl);
+      itemsWrap.appendChild(row);
+    }
+
+    container.appendChild(itemsWrap);
+
+    const dividerBottom = document.createElement('div');
+    dividerBottom.className = 'receipt-divider';
+    container.appendChild(dividerBottom);
+
+    const summary = document.createElement('div');
+    summary.className = 'receipt-summary';
+
+    const addSummaryRow = (label, value, extraClass = '') => {
+      const r = document.createElement('div');
+      r.className = `receipt-summary-row${extraClass ? ` ${extraClass}` : ''}`;
+      const l = document.createElement('span');
+      l.textContent = label;
+      const v = document.createElement('strong');
+      v.textContent = value;
+      r.append(l, v);
+      summary.appendChild(r);
+    };
+
+    addSummaryRow(`Items (${receipt.completedCount}/${receipt.totalItems} done)`, `${receipt.totalItems}`);
+    addSummaryRow('Estimated Total', receipt.formattedEstimatedTotal, 'is-total');
+    if (receipt.formattedBudgetCap) {
+      const deltaLabel = receipt.budgetStatus === 'over_budget'
+        ? `Over budget by`
+        : 'Budget remaining';
+      addSummaryRow('Budget Cap', receipt.formattedBudgetCap);
+      addSummaryRow(
+        deltaLabel,
+        receipt.formattedBudgetDelta,
+        receipt.budgetStatus === 'over_budget' ? 'is-over' : 'is-ok'
+      );
+    }
+    container.appendChild(summary);
+
+    if (receipt.unpricedCount > 0) {
+      const note = document.createElement('div');
+      note.className = 'receipt-note';
+      note.textContent = `Excludes ${receipt.unpricedCount} unpriced item${receipt.unpricedCount === 1 ? '' : 's'} (not counted as free).`;
+      container.appendChild(note);
+    }
+  }
+
   toggleExportModal(isOpen) {
     const modal = document.getElementById('exportModal');
     if (!modal) return;
-    
+
     if (isOpen) {
-      const textPreview = document.getElementById('exportTextPreview');
-      if (textPreview) {
-        textPreview.value = this.app.shoppingList.exportAsText();
-      }
+      if (!this.activeExportTab) this.activeExportTab = 'receipt';
+      this.setExportTab(this.activeExportTab);
     }
-    this._setModalVisibility(modal, Boolean(isOpen), '#copyTextBtn');
+    this._setModalVisibility(modal, Boolean(isOpen), '.export-tab-btn.active, #copyTextBtn');
   }
 
   setContinuousVoiceUI(enabled) {

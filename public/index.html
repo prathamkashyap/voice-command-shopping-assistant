@@ -599,19 +599,28 @@
 
     <!-- Export & Share Modal -->
     <div class="modal-backdrop" id="exportModal" aria-hidden="true">
-      <div class="modal-card" role="dialog" aria-modal="true" aria-label="Export and share shopping list">
+      <div class="modal-card export-modal-card" role="dialog" aria-modal="true" aria-label="Receipt and export shopping list">
         <div class="modal-header">
-          <h3><svg class="modal-title-icon" aria-hidden="true"><use href="#icon-download"/></svg> Export &amp; Share Shopping List</h3>
+          <h3><svg class="modal-title-icon" aria-hidden="true"><use href="#icon-download"/></svg> Receipt &amp; Export</h3>
           <button class="icon-btn" id="closeExportModal" aria-label="Close modal"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
         </div>
         <div class="modal-body">
-          <textarea id="exportTextPreview" class="export-textarea" readonly rows="8"></textarea>
+          <div class="export-tabs" role="tablist" aria-label="Export format">
+            <button type="button" class="export-tab-btn active" data-export-tab="receipt" role="tab" aria-selected="true">Receipt</button>
+            <button type="button" class="export-tab-btn" data-export-tab="text" role="tab" aria-selected="false">Text</button>
+            <button type="button" class="export-tab-btn" data-export-tab="markdown" role="tab" aria-selected="false">Markdown</button>
+            <button type="button" class="export-tab-btn" data-export-tab="csv" role="tab" aria-selected="false">CSV</button>
+          </div>
+          <div id="receiptPreview" class="receipt-card" aria-label="Shopping receipt preview"></div>
+          <textarea id="exportTextPreview" class="export-textarea" readonly rows="8" hidden aria-label="Export text preview"></textarea>
           <div class="modal-actions-row">
-            <button id="copyTextBtn" class="btn btn-primary btn-sm">Copy Text</button>
-            <button id="copyMarkdownBtn" class="btn btn-ghost btn-sm">Copy Markdown</button>
-            <button id="copyCsvBtn" class="btn btn-ghost btn-sm">Copy CSV</button>
-            <button id="downloadCsvBtn" class="btn btn-ghost btn-sm">Download CSV</button>
-            <button id="shareListBtn" class="btn btn-ghost btn-sm">Native Share</button>
+            <button type="button" id="printReceiptBtn" class="btn btn-ghost btn-sm">Print Receipt</button>
+            <button type="button" id="copyTextBtn" class="btn btn-primary btn-sm">Copy Text</button>
+            <button type="button" id="copyMarkdownBtn" class="btn btn-ghost btn-sm">Copy Markdown</button>
+            <button type="button" id="copyCsvBtn" class="btn btn-ghost btn-sm">Copy CSV</button>
+            <button type="button" id="downloadCsvBtn" class="btn btn-ghost btn-sm">Download CSV</button>
+            <button type="button" id="downloadActiveExportBtn" class="btn btn-ghost btn-sm">Download File</button>
+            <button type="button" id="shareListBtn" class="btn btn-ghost btn-sm">Native Share</button>
           </div>
         </div>
       </div>
