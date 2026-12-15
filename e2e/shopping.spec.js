@@ -40,6 +40,12 @@ test('the deployed headers permit local shopping and export controls', async ({ 
   await page.locator('#copyTextBtn').click();
   await expect(page.getByText('Copied to clipboard!', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => globalThis.shoppingClipboard)).toMatch(/apple/i);
+  await expect(page.locator('#receiptPreview')).toBeVisible();
+  await expect(page.locator('#receiptPreview')).toContainText('VOICE SHOPPING ASSISTANT');
+  await expect(page.locator('#receiptPreview')).toContainText('Estimated Total');
+  await page.locator('.export-tab-btn[data-export-tab="csv"]').click();
+  await expect(page.locator('#exportTextPreview')).toBeVisible();
+  await expect(page.locator('#exportTextPreview')).toHaveValue(/Estimated Price,Currency/);
   await page.locator('#closeExportModal').click();
   await expect(page.locator('#exportModal')).not.toHaveClass(/open/);
   expect(externalRequests).toEqual([]);

@@ -2748,3 +2748,194 @@ body {
   justify-content: flex-end;
   padding-top: 4px;
 }
+
+/* ============ Stage 4 Receipt Redesign & Export Tabs ============ */
+
+.export-modal-card {
+  max-width: 600px;
+}
+
+.export-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+
+.export-tab-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-family: var(--font);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.export-tab-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.export-tab-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+
+.receipt-card {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.receipt-empty {
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 0.875rem;
+  padding: 20px 8px;
+}
+
+.receipt-header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.receipt-store-title {
+  font-size: 0.9375rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.receipt-meta {
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.receipt-divider {
+  border-top: 1px dashed var(--border-strong);
+}
+
+.receipt-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.receipt-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.8438rem;
+}
+
+.receipt-row.is-completed .receipt-item-name {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+
+.receipt-row-left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.receipt-item-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.receipt-item-qty {
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.receipt-row-price {
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.receipt-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.receipt-summary-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.receipt-summary-row.is-total {
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text);
+  padding-top: 4px;
+}
+
+.receipt-summary-row.is-over strong {
+  color: var(--error);
+}
+
+.receipt-summary-row.is-ok strong {
+  color: var(--success);
+}
+
+.receipt-note {
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+
+@media print {
+  body > *:not(.app-layout),
+  .app-header,
+  .workspace-content,
+  .diagnostics-drawer,
+  .app-footer,
+  #archModal,
+  #pairModal,
+  #exportModal .modal-header,
+  #exportModal .export-tabs,
+  #exportModal .modal-actions-row,
+  #exportTextPreview {
+    display: none !important;
+  }
+
+  #exportModal {
+    position: static;
+    opacity: 1 !important;
+    background: #FFFFFF;
+    padding: 0;
+  }
+
+  #exportModal .modal-card {
+    box-shadow: none;
+    border: none;
+    max-width: 100%;
+    max-height: none;
+  }
+
+  .receipt-items {
+    max-height: none;
+    overflow: visible;
+  }
+}

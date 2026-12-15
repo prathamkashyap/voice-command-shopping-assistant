@@ -357,11 +357,27 @@ class App {
       this.ui.render();
       this.ui.showToast('Returned to your own list', 'info');
     });
+    document.querySelectorAll('.export-tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.ui.setExportTab(btn.dataset.exportTab || 'receipt');
+      });
+    });
+    document.getElementById('printReceiptBtn')?.addEventListener('click', () => {
+      if (this.shoppingList.items.length === 0) {
+        this.ui.showToast('Nothing to print', 'warning');
+        return;
+      }
+      this.ui.setExportTab('receipt');
+      if (typeof window.print === 'function') {
+        window.print();
+      }
+    });
     document.getElementById('copyTextBtn')?.addEventListener('click', () => this.copyList('text'));
     document.getElementById('copyMarkdownBtn')?.addEventListener('click', () => this.copyList('markdown'));
     document.getElementById('shareListBtn')?.addEventListener('click', () => this.shareList());
     document.getElementById('copyCsvBtn')?.addEventListener('click', () => this.copyCSV());
     document.getElementById('downloadCsvBtn')?.addEventListener('click', () => this.downloadCSV());
+    document.getElementById('downloadActiveExportBtn')?.addEventListener('click', () => this.downloadActiveExport());
     
     // Category tabs delegation
     document.getElementById('categoryFilters')?.addEventListener('click', (e) => {
@@ -1141,7 +1157,10 @@ class App {
 
   async copyList(format) {
     const markdown = format === 'markdown';
-    const text = markdown ? this.shoppingList.exportAsMarkdown() : this.shoppingList.exportAsText();
+    const options = this.ui.getExportOptions?.() || {};
+    const text = markdown
+      ? this.shoppingList.exportAsMarkdown(options)
+      : this.shoppingList.exportAsText(options);
     try {
       await navigator.clipboard.writeText(text);
       this.ui.showToast(markdown ? 'Copied Markdown!' : 'Copied to clipboard!', 'success');
@@ -1151,9 +1170,11 @@ class App {
   }
 
   async shareList() {
+    const options = this.ui.getExportOptions?.() || {};
+    const text = this.shoppingList.exportAsText(options);
     if (!navigator.share) return this.copyList('text');
     try {
-      await navigator.share({ title: 'My Shopping List', text: this.shoppingList.exportAsText() });
+      await navigator.share({ title: 'My Shopping List', text });
     } catch (error) {
       if (error.name !== 'AbortError') {
         this.ui.showToast('Sharing unavailable. Copy the list instead.', 'warning');
@@ -1162,7 +1183,8 @@ class App {
   }
 
   async copyCSV() {
-    const csv = this.shoppingList.exportAsCSV();
+    const options = this.ui.getExportOptions?.() || {};
+    const csv = this.shoppingList.exportAsCSV(options);
     if (!csv) {
       this.ui.showToast('Nothing to export', 'warning');
       return;
@@ -1176,19 +1198,43 @@ class App {
   }
 
   downloadCSV() {
-    const csv = this.shoppingList.exportAsCSV();
+    const options = this.ui.getExportOptions?.() || {};
+    const csv = this.shoppingList.exportAsCSV(options);
     if (!csv) {
       this.ui.showToast('Nothing to export', 'warning');
       return;
     }
-    const blob = new Blob([csv], { type: 'text/csv' });
+    this._triggerFileDownload(csv, 'shopping-list.csv', 'text/csv;charset=utf-8');
+    this.ui.showToast('CSV downloaded', 'success');
+  }
+
+  downloadActiveExport() {
+    if (this.shoppingList.items.length === 0) {
+      this.ui.showToast('Nothing to export', 'warning');
+      return;
+    }
+    const tab = this.ui.activeExportTab || 'receipt';
+    if (tab === 'csv') return this.downloadCSV();
+    const options = this.ui.getExportOptions?.() || {};
+    if (tab === 'markdown') {
+      const md = this.shoppingList.exportAsMarkdown(options);
+      this._triggerFileDownload(md, 'shopping-list.md', 'text/markdown;charset=utf-8');
+      this.ui.showToast('Markdown downloaded', 'success');
+      return;
+    }
+    const text = this.shoppingList.exportAsText(options);
+    this._triggerFileDownload(text, 'shopping-receipt.txt', 'text/plain;charset=utf-8');
+    this.ui.showToast('Receipt text downloaded', 'success');
+  }
+
+  _triggerFileDownload(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'shopping-list.csv';
+    link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 0);
-    this.ui.showToast('CSV downloaded', 'success');
   }
 
   clearCompleted() {

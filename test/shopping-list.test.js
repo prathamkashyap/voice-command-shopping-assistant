@@ -433,6 +433,50 @@ describe('ShoppingList', () => {
       assert.ok(csv.includes('Name,Category,Quantity,Unit,Completed,Product ID'));
       assert.ok(csv.includes('"Milk","Dairy",2,"L",no,'));
     });
+
+    it('should sanitize formula-leading cells in CSV exports', () => {
+      testList.items = [
+        { id: 1, name: '=cmd|"/C calc"!A0', category: 'Other', quantity: 1, unit: '+box', completed: false },
+        { id: 2, name: '@SUM(A1:A2)', category: '-test', quantity: 2, unit: 'pcs', completed: true }
+      ];
+      const csv = testList.exportAsCSV();
+      assert.ok(csv.includes('"\'=cmd|""/C calc""!A0"'));
+      assert.ok(csv.includes('"\'+box"'));
+      assert.ok(csv.includes('"\'@SUM(A1:A2)"'));
+      assert.ok(csv.includes('"\'-test"'));
+    });
+
+    it('should build receipt data and priced exports when productCatalog is provided', () => {
+      testList.items = [
+        { id: 1, name: 'Milk', category: 'Dairy', quantity: 2, unit: 'L', productId: 1, completed: false },
+        { id: 2, name: 'Custom Spice', category: 'Pantry', quantity: 1, unit: 'jar', completed: true }
+      ];
+      const opts = {
+        productCatalog: mockCatalog,
+        currency: 'INR',
+        region: 'IN',
+        formatPrice: (usd) => `₹${(usd * 80).toFixed(2)}`
+      };
+      const receipt = testList.buildReceiptData(opts);
+      assert.equal(receipt.totalItems, 2);
+      assert.equal(receipt.completedCount, 1);
+      assert.equal(receipt.unpricedCount, 1);
+      assert.equal(receipt.estimatedTotalUsd, 7);
+      assert.equal(receipt.formattedEstimatedTotal, '₹560.00');
+
+      const text = testList.exportAsText(opts);
+      assert.ok(text.includes('Shopping Receipt'));
+      assert.ok(text.includes('Milk - 2 L (₹560.00)'));
+      assert.ok(text.includes('Estimated Total: ₹560.00'));
+
+      const md = testList.exportAsMarkdown(opts);
+      assert.ok(md.includes('### Shopping Receipt'));
+      assert.ok(md.includes('**Milk** (2 L) — ₹560.00'));
+
+      const csv = testList.exportAsCSV(opts);
+      assert.ok(csv.includes('Name,Category,Quantity,Unit,Completed,Product ID,Estimated Price,Currency'));
+      assert.ok(csv.includes('"₹560.00","INR"'));
+    });
   });
 
   describe('clearCompleted() and deletion sync', () => {
