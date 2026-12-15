@@ -2905,12 +2905,271 @@ body {
   padding-top: 8px;
 }
 
+/* ============ Stage 5 Studio Dashboard & Movable Basket ============ */
+
+.studio-dashboard {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .studio-dashboard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .studio-dashboard {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dash-tile {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font);
+  transition: border-color var(--transition), transform var(--transition), box-shadow var(--transition);
+}
+
+.dash-tile:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow);
+}
+
+.dash-tile:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.dash-tile-label {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+}
+
+.dash-tile-value {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.dash-tile-sub {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.dash-tile-sub.is-warning {
+  color: var(--warning);
+}
+
+.dash-tile-sub.is-over {
+  color: var(--error);
+}
+
+.floating-basket-btn {
+  position: fixed;
+  right: 20px;
+  bottom: 56px;
+  z-index: 140;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #FFFFFF;
+  font-family: var(--font);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-lg);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: transform var(--transition), background-color var(--transition), box-shadow var(--transition);
+}
+
+.floating-basket-btn:hover {
+  background: var(--primary-hover);
+}
+
+.floating-basket-btn.is-dragging {
+  cursor: grabbing;
+  transform: scale(1.03);
+  transition: none;
+}
+
+.floating-basket-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.floating-basket-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.movable-basket-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 108px;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 130px));
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-lg);
+  border-color: var(--border-strong);
+  overflow: hidden;
+}
+
+.movable-basket-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.movable-basket-header:active {
+  cursor: grabbing;
+}
+
+.movable-basket-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.movable-basket-title-wrap h3 {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.movable-basket-grip {
+  color: var(--text-faint);
+  font-size: 0.875rem;
+  letter-spacing: -1px;
+}
+
+.movable-basket-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.movable-basket-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.movable-basket-empty {
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 0.8125rem;
+  padding: 20px 8px;
+}
+
+.movable-basket-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.movable-basket-row.is-completed .movable-basket-row-name {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+
+.movable-basket-row-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.movable-basket-row-name {
+  font-size: 0.8438rem;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.movable-basket-row-meta {
+  font-size: 0.72rem;
+  color: var(--text-faint);
+}
+
+.movable-basket-footer {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
+}
+
+.movable-basket-summary {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.movable-basket-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 @media print {
   body > *:not(.app-layout),
   .app-header,
   .workspace-content,
   .diagnostics-drawer,
   .app-footer,
+  .floating-basket-btn,
+  .movable-basket-panel,
   #archModal,
   #pairModal,
   #exportModal .modal-header,

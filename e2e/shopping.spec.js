@@ -112,3 +112,41 @@ test('the IndexedDB outbox survives reload and keeps identities separate', async
   expect(shopperTwo.map(group => group.id)).toEqual(['c']);
   expect(remaining.map(group => group.id)).toEqual(['b']);
 });
+
+test('studio dashboard and movable basket stay synced and draggable across pages', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('voice_shopping_tts', 'false'));
+  await page.goto('/');
+
+  const command = page.getByRole('textbox', { name: 'Type command' });
+  await command.fill('add 2 apples');
+  await command.press('Enter');
+
+  await expect(page.locator('#dashBasketValue')).toContainText('1 item');
+  await expect(page.locator('#floatingBasketCount')).toHaveText('1');
+
+  // Navigate to Catalog & Deals via dashboard tile
+  await page.locator('#dashDealsBtn').click();
+  await expect(page.locator('#pageCatalog')).toBeVisible();
+
+  // Open movable basket on Catalog page and increment quantity
+  await page.locator('#floatingBasketBtn').click();
+  await expect(page.locator('#movableBasketPanel')).toBeVisible();
+  await expect(page.locator('#movableBasketItems')).toContainText(/apple/i);
+  await page.locator('#movableBasketItems .qty-btn.inc').first().click();
+  await expect(page.locator('#movableBasketItems .item-qty').first()).toHaveText('3');
+
+  // Drag movable basket header and verify position changes, then reset
+  const header = page.locator('#movableBasketHeader');
+  const beforeBox = await page.locator('#movableBasketPanel').boundingBox();
+  const hBox = await header.boundingBox();
+  await page.mouse.move(hBox.x + hBox.width / 2, hBox.y + hBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hBox.x + hBox.width / 2 - 120, hBox.y + hBox.height / 2 - 80, { steps: 6 });
+  await page.mouse.up();
+  const afterBox = await page.locator('#movableBasketPanel').boundingBox();
+  expect(afterBox.x).not.toBe(beforeBox.x);
+
+  await page.locator('#resetBasketPosBtn').click();
+  const resetPos = await page.evaluate(() => localStorage.getItem('voice_shopping_basket_pos'));
+  expect(resetPos).toBeNull();
+});

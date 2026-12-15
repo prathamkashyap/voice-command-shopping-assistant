@@ -164,6 +164,29 @@
     <div class="workspace-content">
       <!-- PAGE 1: Shopping Studio -->
       <main class="app-main page-view" id="pageStudio" data-page="studio">
+        <section class="studio-dashboard" id="studioDashboard" aria-label="Shopping dashboard overview">
+          <button type="button" class="card dash-tile" id="dashBasketBtn">
+            <span class="dash-tile-label" data-i18n="dashBasketLabel">Active Basket</span>
+            <span class="dash-tile-value" id="dashBasketValue">0 items</span>
+            <span class="dash-tile-sub" id="dashBasketSub">0 completed</span>
+          </button>
+          <button type="button" class="card dash-tile" id="dashSpendBtn">
+            <span class="dash-tile-label" data-i18n="dashSpendLabel">Estimated Spend</span>
+            <span class="dash-tile-value" id="dashSpendValue">$0.00</span>
+            <span class="dash-tile-sub" id="dashSpendSub">No cap set</span>
+          </button>
+          <button type="button" class="card dash-tile" id="dashDealsBtn">
+            <span class="dash-tile-label" data-i18n="dashDealsLabel">Catalog &amp; Deals</span>
+            <span class="dash-tile-value" id="dashDealsValue">0 deals</span>
+            <span class="dash-tile-sub" id="dashDealsSub" data-i18n="dashBrowseCatalog">Browse catalog</span>
+          </button>
+          <button type="button" class="card dash-tile" id="dashRemindersBtn">
+            <span class="dash-tile-label" data-i18n="dashRemindersLabel">Restock &amp; Plan</span>
+            <span class="dash-tile-value" id="dashRemindersValue">0 due</span>
+            <span class="dash-tile-sub" id="dashRemindersSub" data-i18n="dashTapToPlan">Tap for 7-day plan</span>
+          </button>
+        </section>
+
         <div class="bento-col bento-col--left">
           <section class="voice-section card" aria-label="Voice input">
             <div class="voice-hero-row">
@@ -661,6 +684,42 @@
       </div>
     </div>
   </div>
+
+  <button type="button" id="floatingBasketBtn" class="floating-basket-btn" aria-expanded="false" aria-controls="movableBasketPanel" title="Drag to move or click to open basket">
+    <svg class="floating-basket-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <path d="M6 6h15l-1.5 9h-12z"/>
+      <path d="M6 6L5 3H2"/>
+      <circle cx="9" cy="20" r="1"/>
+      <circle cx="18" cy="20" r="1"/>
+    </svg>
+    <span class="floating-basket-count" id="floatingBasketCount">0</span>
+    <span class="floating-basket-sep" aria-hidden="true">•</span>
+    <span class="floating-basket-total" id="floatingBasketTotal">$0.00</span>
+  </button>
+
+  <section id="movableBasketPanel" class="movable-basket-panel card" hidden role="dialog" aria-modal="false" aria-label="Movable shopping basket">
+    <div class="movable-basket-header" id="movableBasketHeader" title="Drag to move basket">
+      <div class="movable-basket-title-wrap">
+        <span class="movable-basket-grip" aria-hidden="true">⋮⋮</span>
+        <h3 data-i18n="movableBasketTitle">Movable Basket</h3>
+        <span class="count-badge" id="movableBasketCountBadge">0</span>
+      </div>
+      <div class="movable-basket-header-actions">
+        <button type="button" id="resetBasketPosBtn" class="btn btn-ghost btn-sm" data-i18n="resetPositionBtn" title="Reset basket position">Reset position</button>
+        <button type="button" id="closeMovableBasketBtn" class="icon-btn" aria-label="Close movable basket">
+          <svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="movable-basket-body" id="movableBasketItems"></div>
+    <div class="movable-basket-footer">
+      <div class="movable-basket-summary" id="movableBasketSummary">$0.00</div>
+      <div class="movable-basket-footer-actions">
+        <button type="button" id="movableBasketExportBtn" class="btn btn-ghost btn-sm" data-i18n="receiptExportBtn">Receipt / Export</button>
+        <button type="button" id="movableBasketStudioBtn" class="btn btn-primary btn-sm" data-i18n="openStudioBtn">Open Studio</button>
+      </div>
+    </div>
+  </section>
 
   <footer class="app-footer" aria-label="Keyboard shortcuts">
     <span><kbd>/</kbd> filter list</span>

@@ -45,6 +45,7 @@ export class UI {
     this.initBudgetCap();
     this.initModalDismissal();
     this.initLanguageAndCurrency();
+    this.initMovableBasket();
   }
 
   initBudgetCap() {
@@ -322,6 +323,9 @@ export class UI {
       const baseLabel = translate('clearDone', this.currentLanguage);
       clearCompletedBtn.textContent = completedCount > 0 ? `${baseLabel} (${completedCount})` : baseLabel;
     }
+
+    this.renderDashboard();
+    this.renderMovableBasket();
   }
 
   createListItemElement(item) {
@@ -1975,6 +1979,395 @@ export class UI {
 
     if (approveBtn) {
       approveBtn.disabled = plan.includedCount === 0;
+    }
+  }
+
+  renderDashboard() {
+    const basketValEl = document.getElementById('dashBasketValue');
+    const basketSubEl = document.getElementById('dashBasketSub');
+    const spendValEl = document.getElementById('dashSpendValue');
+    const spendSubEl = document.getElementById('dashSpendSub');
+    const dealsValEl = document.getElementById('dashDealsValue');
+    const dealsSubEl = document.getElementById('dashDealsSub');
+    const remValEl = document.getElementById('dashRemindersValue');
+    const remSubEl = document.getElementById('dashRemindersSub');
+
+    const totalItems = this.app?.shoppingList?.totalItems || 0;
+    const completedCount = this.app?.shoppingList?.completedCount || 0;
+    const summary = this.app?.recommendationEngine?.getBudgetSummary?.();
+    const estimatedTotal = summary
+      ? summary.estimatedTotalUsd
+      : (this.app?.shoppingList?.getEstimatedTotal?.(this.app.productCatalog) || 0);
+
+    if (basketValEl) {
+      basketValEl.textContent = `${totalItems} item${totalItems === 1 ? '' : 's'}`;
+    }
+    if (basketSubEl) {
+      basketSubEl.textContent = `${completedCount} ${translate('itemsCompletedLabel', this.currentLanguage)}`;
+    }
+    if (spendValEl) {
+      spendValEl.textContent = this.formatPrice(estimatedTotal);
+    }
+    if (spendSubEl) {
+      spendSubEl.classList.remove('is-warning', 'is-over');
+      const capUsd = summary?.rawBudgetCapUsd ?? null;
+      if (capUsd !== null && Number.isFinite(capUsd) && capUsd > 0) {
+        if (summary.status === 'over_budget') {
+          spendSubEl.textContent = `${translate('overByLabel', this.currentLanguage)} ${this.formatPrice(summary.overspendUsd)}`;
+          spendSubEl.classList.add('is-over');
+        } else {
+          spendSubEl.textContent = `${this.formatPrice(summary.headroomUsd)} ${translate('remainingLabel', this.currentLanguage)}`;
+          if (summary.status === 'near_limit') {
+            spendSubEl.classList.add('is-warning');
+          }
+        }
+      } else {
+        spendSubEl.textContent = translate('noCapSet', this.currentLanguage);
+      }
+    }
+
+    if (dealsValEl && this.app?.productCatalog) {
+      const products = this.app.productCatalog.getAll?.() || [];
+      let dealsCount = 0;
+      if (typeof this.app.productCatalog.getDeal === 'function') {
+        for (const p of products) {
+          if (this.app.productCatalog.getDeal(p, this.currentRegion)) dealsCount += 1;
+        }
+      }
+      dealsValEl.textContent = `${dealsCount} deal${dealsCount === 1 ? '' : 's'}`;
+    }
+    if (dealsSubEl) {
+      dealsSubEl.textContent = translate('dashBrowseCatalog', this.currentLanguage);
+    }
+
+    if (remValEl) {
+      const reminders = this.app?.recommendationEngine?.getReplenishmentReminders?.() || [];
+      remValEl.textContent = `${reminders.length} due`;
+    }
+    if (remSubEl) {
+      remSubEl.textContent = translate('dashTapToPlan', this.currentLanguage);
+    }
+  }
+
+  initMovableBasket() {
+    this._basketOpen = false;
+    this._basketPos = null;
+    this._suppressNextBasketClick = false;
+
+    try {
+      const saved = localStorage.getItem('voice_shopping_basket_pos');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+          this._basketPos = { x: parsed.x, y: parsed.y };
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    const btn = document.getElementById('floatingBasketBtn');
+    const panel = document.getElementById('movableBasketPanel');
+    const header = document.getElementById('movableBasketHeader');
+
+    const savePos = () => {
+      if (!this._basketPos) return;
+      try {
+        localStorage.setItem('voice_shopping_basket_pos', JSON.stringify(this._basketPos));
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    if (btn) {
+      let dragging = false;
+      let moved = false;
+      let startX = 0;
+      let startY = 0;
+      let origX = 0;
+      let origY = 0;
+
+      btn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        const rect = btn.getBoundingClientRect();
+        dragging = true;
+        moved = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        origX = rect.left;
+        origY = rect.top;
+        btn.setPointerCapture?.(e.pointerId);
+      });
+
+      btn.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) < 6) return;
+        moved = true;
+        btn.classList.add('is-dragging');
+        this._basketPos = this._clampBasketPosition(btn, { x: origX + dx, y: origY + dy });
+        this._applyBasketPositions();
+      });
+
+      const endBtnDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        btn.classList.remove('is-dragging');
+        btn.releasePointerCapture?.(e.pointerId);
+        if (moved) {
+          savePos();
+          this._suppressNextBasketClick = true;
+          setTimeout(() => { this._suppressNextBasketClick = false; }, 100);
+        }
+      };
+
+      btn.addEventListener('pointerup', endBtnDrag);
+      btn.addEventListener('pointercancel', endBtnDrag);
+      btn.addEventListener('click', () => {
+        if (this._suppressNextBasketClick) {
+          this._suppressNextBasketClick = false;
+          return;
+        }
+        this.toggleMovableBasket();
+      });
+    }
+
+    if (header && panel) {
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origX = 0;
+      let origY = 0;
+
+      header.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target instanceof Element && e.target.closest('button, input, a')) return;
+        const rect = panel.getBoundingClientRect();
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        origX = rect.left;
+        origY = rect.top;
+        header.setPointerCapture?.(e.pointerId);
+      });
+
+      header.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        this._basketPos = this._clampBasketPosition(panel, { x: origX + dx, y: origY + dy });
+        this._applyBasketPositions();
+      });
+
+      const endHeaderDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        header.releasePointerCapture?.(e.pointerId);
+        savePos();
+      };
+
+      header.addEventListener('pointerup', endHeaderDrag);
+      header.addEventListener('pointercancel', endHeaderDrag);
+    }
+
+    if (!this._basketResizeBound && typeof window?.addEventListener === 'function') {
+      this._basketResizeBound = true;
+      window.addEventListener('resize', () => {
+        if (!this._basketPos) return;
+        const target = (this._basketOpen && panel && !panel.hidden) ? panel : btn;
+        if (target) {
+          this._basketPos = this._clampBasketPosition(target, this._basketPos);
+          this._applyBasketPositions();
+        }
+      });
+    }
+
+    this._applyBasketPositions();
+  }
+
+  _clampBasketPosition(el, pos) {
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const rect = el?.getBoundingClientRect?.() || { width: 160, height: 48 };
+    const w = rect.width > 0 ? rect.width : 160;
+    const h = rect.height > 0 ? rect.height : 48;
+    const margin = 8;
+    const maxX = Math.max(margin, vw - w - margin);
+    const maxY = Math.max(margin, vh - h - margin);
+    return {
+      x: Math.round(Math.min(maxX, Math.max(margin, pos.x))),
+      y: Math.round(Math.min(maxY, Math.max(margin, pos.y)))
+    };
+  }
+
+  _applyBasketPositions() {
+    const btn = document.getElementById('floatingBasketBtn');
+    const panel = document.getElementById('movableBasketPanel');
+
+    if (!this._basketPos) {
+      for (const el of [btn, panel]) {
+        if (!el) continue;
+        el.style.left = '';
+        el.style.top = '';
+        el.style.right = '';
+        el.style.bottom = '';
+      }
+      return;
+    }
+
+    if (btn) {
+      const clampedBtn = this._clampBasketPosition(btn, this._basketPos);
+      btn.style.left = `${clampedBtn.x}px`;
+      btn.style.top = `${clampedBtn.y}px`;
+      btn.style.right = 'auto';
+      btn.style.bottom = 'auto';
+    }
+    if (panel && !panel.hidden) {
+      const clampedPanel = this._clampBasketPosition(panel, this._basketPos);
+      panel.style.left = `${clampedPanel.x}px`;
+      panel.style.top = `${clampedPanel.y}px`;
+      panel.style.right = 'auto';
+      panel.style.bottom = 'auto';
+    }
+  }
+
+  resetMovableBasketPosition() {
+    this._basketPos = null;
+    try {
+      localStorage.removeItem('voice_shopping_basket_pos');
+    } catch {
+      // Ignore storage errors
+    }
+    this._applyBasketPositions();
+  }
+
+  toggleMovableBasket(isOpen) {
+    const btn = document.getElementById('floatingBasketBtn');
+    const panel = document.getElementById('movableBasketPanel');
+    if (!panel) return;
+    const shouldOpen = typeof isOpen === 'boolean' ? isOpen : !this._basketOpen;
+    this._basketOpen = shouldOpen;
+    panel.hidden = !shouldOpen;
+    if (btn) btn.setAttribute('aria-expanded', String(shouldOpen));
+    if (shouldOpen) {
+      this.renderMovableBasket();
+      this._applyBasketPositions();
+    }
+  }
+
+  renderMovableBasket() {
+    const countEl = document.getElementById('floatingBasketCount');
+    const totalEl = document.getElementById('floatingBasketTotal');
+    const badgeEl = document.getElementById('movableBasketCountBadge');
+    const summaryEl = document.getElementById('movableBasketSummary');
+    const itemsEl = document.getElementById('movableBasketItems');
+
+    const totalItems = this.app?.shoppingList?.totalItems || 0;
+    const completedCount = this.app?.shoppingList?.completedCount || 0;
+    const summary = this.app?.recommendationEngine?.getBudgetSummary?.();
+    const estimatedTotal = summary
+      ? summary.estimatedTotalUsd
+      : (this.app?.shoppingList?.getEstimatedTotal?.(this.app.productCatalog) || 0);
+    const formattedTotal = this.formatPrice(estimatedTotal);
+
+    if (countEl) countEl.textContent = String(totalItems);
+    if (totalEl) totalEl.textContent = formattedTotal;
+    if (badgeEl) badgeEl.textContent = String(totalItems);
+    if (summaryEl) {
+      summaryEl.textContent = `${formattedTotal} • ${completedCount}/${totalItems} ${translate('itemsCompletedLabel', this.currentLanguage)}`;
+    }
+
+    if (!itemsEl) return;
+    itemsEl.innerHTML = '';
+
+    const items = this.app?.shoppingList?.getAll?.() || [];
+    if (items.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'movable-basket-empty';
+      empty.textContent = translate('movableBasketEmpty', this.currentLanguage);
+      itemsEl.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const row = document.createElement('div');
+      row.className = `movable-basket-row${item.completed ? ' is-completed' : ''}`;
+      row.dataset.id = item.id;
+
+      const checkLabel = document.createElement('label');
+      checkLabel.className = 'item-checkbox-wrap';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'item-checkbox';
+      checkbox.checked = Boolean(item.completed);
+      checkbox.setAttribute('aria-label', `Mark ${item.name} as completed`);
+      checkbox.addEventListener('change', () => {
+        this.app.toggleItemCompleted(item.id);
+      });
+      const checkCustom = document.createElement('span');
+      checkCustom.className = 'checkbox-custom';
+      checkLabel.append(checkbox, checkCustom);
+
+      const info = document.createElement('div');
+      info.className = 'movable-basket-row-info';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'movable-basket-row-name';
+      nameEl.textContent = item.name;
+      const metaEl = document.createElement('span');
+      metaEl.className = 'movable-basket-row-meta';
+      const matched = item.productId
+        ? this.app.productCatalog?.getById?.(item.productId)
+        : this.app.productCatalog?.findBestMatch?.(item.name);
+      const estUsd = typeof this.app.productCatalog?.estimateItemPrice === 'function'
+        ? this.app.productCatalog.estimateItemPrice(item, matched)
+        : (matched && typeof matched.price === 'number' ? matched.price * item.quantity : null);
+      const priceSuffix = typeof estUsd === 'number' ? ` • ${this.formatPrice(estUsd)}` : '';
+      metaEl.textContent = `${item.quantity} ${item.unit || ''}${priceSuffix}`.trim();
+      info.append(nameEl, metaEl);
+
+      const stepper = document.createElement('div');
+      stepper.className = 'item-qty-stepper';
+      const decBtn = document.createElement('button');
+      decBtn.type = 'button';
+      decBtn.className = 'qty-btn dec';
+      decBtn.setAttribute('aria-label', `Decrease ${item.name} quantity`);
+      decBtn.textContent = '−';
+      decBtn.addEventListener('click', () => this.app.adjustQuantity(item.id, -1));
+
+      const qtyVal = document.createElement('span');
+      qtyVal.className = 'item-qty';
+      qtyVal.textContent = String(item.quantity);
+
+      const incBtn = document.createElement('button');
+      incBtn.type = 'button';
+      incBtn.className = 'qty-btn inc';
+      incBtn.setAttribute('aria-label', `Increase ${item.name} quantity`);
+      incBtn.textContent = '+';
+      incBtn.addEventListener('click', () => this.app.adjustQuantity(item.id, 1));
+      stepper.append(decBtn, qtyVal, incBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'icon-btn delete';
+      delBtn.setAttribute('aria-label', `Remove ${item.name}`);
+      delBtn.title = 'Remove';
+      delBtn.innerHTML = icon('trash', 'ui-icon--sm');
+      delBtn.addEventListener('click', () => {
+        const deletedItem = { ...item };
+        this.app.shoppingList.remove(item.id);
+        this.renderShoppingList();
+        this.app.updateSuggestions();
+        this.showToast(`Removed ${item.name}`, 'success', () => {
+          this.app.shoppingList.undo();
+          this.renderShoppingList();
+          this.app.updateSuggestions();
+          this.showToast(`Restored ${deletedItem.name}`, 'info');
+        });
+      });
+
+      row.append(checkLabel, info, stepper, delBtn);
+      itemsEl.appendChild(row);
     }
   }
 }

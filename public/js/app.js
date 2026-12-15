@@ -409,8 +409,45 @@ class App {
         this.ui.toggleArchModal(false);
         this.ui.toggleExportModal(false);
         this.ui.togglePairModal(false);
+        this.ui.toggleMovableBasket(false);
         this.ui.closeTour();
       }
+    });
+
+    document.getElementById('dashBasketBtn')?.addEventListener('click', () => {
+      this.ui.toggleMovableBasket(true);
+    });
+    document.getElementById('dashSpendBtn')?.addEventListener('click', () => {
+      this.ui.setPage('budget');
+    });
+    document.getElementById('dashDealsBtn')?.addEventListener('click', () => {
+      this.ui.catalogDealsOnly = true;
+      const cb = document.getElementById('catalogDealsOnly');
+      if (cb) cb.checked = true;
+      this.ui.setPage('catalog');
+    });
+    document.getElementById('dashRemindersBtn')?.addEventListener('click', () => {
+      const remSection = document.getElementById('replenishmentSection');
+      if (remSection && !remSection.hidden) {
+        remSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else {
+        this.generateWeeklyPlan();
+        document.getElementById('weeklyPlanSection')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    document.getElementById('resetBasketPosBtn')?.addEventListener('click', () => {
+      this.ui.resetMovableBasketPosition();
+    });
+    document.getElementById('closeMovableBasketBtn')?.addEventListener('click', () => {
+      this.ui.toggleMovableBasket(false);
+    });
+    document.getElementById('movableBasketExportBtn')?.addEventListener('click', () => {
+      this.ui.toggleMovableBasket(false);
+      this.ui.toggleExportModal(true);
+    });
+    document.getElementById('movableBasketStudioBtn')?.addEventListener('click', () => {
+      this.ui.toggleMovableBasket(false);
+      this.ui.setPage('studio');
     });
   }
 
