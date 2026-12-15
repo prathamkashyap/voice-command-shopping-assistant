@@ -2,6 +2,7 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ProductCatalog } from '../public/js/product-catalog.js';
+import { formatMoney } from '../public/js/i18n.js';
 
 function validateCatalog(products) {
   assert.ok(Array.isArray(products) && products.length > 0, 'catalog must be a nonempty array');
@@ -21,6 +22,18 @@ function validateCatalog(products) {
     names.add(product.name);
     normalizedNames.add(normalized);
     assert.ok(Number.isFinite(product.price) && product.price >= 0, `${at}.price: expected a nonnegative finite price`);
+    if (product.regional !== undefined) {
+      assert.ok(product.regional && typeof product.regional === 'object' && !Array.isArray(product.regional), `${at}.regional: expected an object`);
+      for (const [regionCode, offer] of Object.entries(product.regional)) {
+        assert.ok(offer && typeof offer === 'object', `${at}.regional.${regionCode}: expected an offer object`);
+        assert.ok(typeof offer.currency === 'string' && offer.currency.trim() === offer.currency && offer.currency, `${at}.regional.${regionCode}.currency: expected nonempty string`);
+        assert.ok(Number.isFinite(offer.price) && offer.price > 0, `${at}.regional.${regionCode}.price: expected positive finite price`);
+        assert.ok(typeof offer.size === 'string' && offer.size.trim() === offer.size && offer.size, `${at}.regional.${regionCode}.size: expected nonempty string`);
+        if (offer.brand !== undefined) {
+          assert.ok(typeof offer.brand === 'string' && offer.brand.trim() === offer.brand && offer.brand, `${at}.regional.${regionCode}.brand: expected nonempty string`);
+        }
+      }
+    }
     for (const field of ['keywords', 'substitutes']) {
       const values = product[field];
       assert.ok(Array.isArray(values) && values.every(value => typeof value === 'string' && value.trim() === value && value), `${at}.${field}: expected an array of nonempty strings`);
@@ -59,6 +72,44 @@ describe('shipped product catalog', () => {
     assert.equal(catalog.findBestMatch('seb')?.name, 'Apples');
     assert.equal(catalog.findBestMatch('headphones'), null);
     assert.equal(catalog.findBestMatch('zzz'), null);
+  });
+
+  it('resolves regional offers and preserves sample USD fallback for unlocalized items/regions', () => {
+    const catalog = new ProductCatalog();
+    catalog.products = products;
+
+    const eggs = catalog.findBestMatch('Eggs');
+    const usEggs = catalog.getRegionalOffer(eggs, 'US');
+    assert.equal(usEggs.isSampleUsdFallback, true);
+    assert.equal(usEggs.currency, 'USD');
+    assert.equal(usEggs.size, '12 pcs');
+
+    const inEggs = catalog.getRegionalOffer(eggs, 'IN');
+    assert.equal(inEggs.isSampleUsdFallback, false);
+    assert.equal(inEggs.currency, 'INR');
+    assert.equal(inEggs.price, 48);
+    assert.equal(inEggs.size, '6 pcs');
+
+    const gbEggs = catalog.getRegionalOffer(eggs, 'GB');
+    assert.equal(gbEggs.isSampleUsdFallback, false);
+    assert.equal(gbEggs.currency, 'GBP');
+    assert.equal(gbEggs.size, '6 pcs');
+
+    const jpEggs = catalog.getRegionalOffer(eggs, 'JP');
+    assert.equal(jpEggs.isSampleUsdFallback, false);
+    assert.equal(jpEggs.currency, 'JPY');
+    assert.equal(jpEggs.size, '10 pcs');
+
+    const frEggs = catalog.getRegionalOffer(eggs, 'FR');
+    assert.equal(frEggs.isSampleUsdFallback, true);
+    assert.equal(frEggs.currency, 'USD');
+    assert.equal(frEggs.size, '12 pcs');
+
+    const summaryIn = catalog.getCatalogPricingSummary('IN');
+    assert.equal(summaryIn.region, 'IN');
+    assert.equal(summaryIn.total, products.length);
+    assert.ok(summaryIn.regionalCount > 0 && summaryIn.fallbackCount > 0);
+    assert.equal(summaryIn.mode, 'mixed');
   });
 });
 
@@ -99,5 +150,46 @@ describe('ProductCatalog', () => {
     const seasonal = catalog.getSeasonal(1);
     assert.ok(seasonal.length > 0);
     assert.ok(seasonal.every(p => catalog.products.includes(p)));
+  });
+
+  it('parses imperial and pack measures and estimates regional item prices accurately', () => {
+    assert.equal(catalog.parseMeasure('1 lb')?.dim, 'mass');
+    assert.equal(catalog.parseMeasure('16 oz')?.dim, 'mass');
+    assert.equal(catalog.parseMeasure('1 gal')?.dim, 'vol');
+    assert.equal(catalog.parseMeasure('6 pcs')?.dim, 'count');
+    assert.equal(catalog.parseMeasure('2 packs')?.dim, 'count');
+
+    const milk = {
+      id: 1,
+      name: 'Milk',
+      category: 'Dairy',
+      brand: 'Organic Valley',
+      size: '1L',
+      price: 3.49,
+      regional: {
+        IN: { currency: 'INR', price: 66, size: '1L', brand: 'Amul' },
+      },
+    };
+    catalog.setRegion('IN');
+    const inOffer = catalog.getRegionalOffer(milk, 'IN');
+    assert.equal(catalog.getDefaultSize(milk), '1L');
+    assert.equal(catalog.getEffectiveBrand(milk), 'Amul');
+    const est = catalog.estimateItemPrice({ name: 'Milk', quantity: 2, unit: '1L' }, milk);
+    assert.ok(Math.abs(est - inOffer.priceUsd * 2) < 0.02);
+
+    const eggs = {
+      id: 6,
+      name: 'Eggs',
+      category: 'Dairy',
+      brand: 'Local',
+      size: '12 pcs',
+      price: 3.99,
+      regional: {
+        IN: { currency: 'INR', price: 48, size: '6 pcs', brand: 'Farm Fresh' },
+      },
+    };
+    const milkUsd = catalog.estimateItemPrice({ name: 'Milk', quantity: 1, unit: '1L' }, milk);
+    const eggsUsd = catalog.estimateItemPrice({ name: 'Eggs', quantity: 1, unit: '6 pcs' }, eggs);
+    assert.equal(formatMoney(milkUsd + eggsUsd, 'INR'), '₹114.00');
   });
 });

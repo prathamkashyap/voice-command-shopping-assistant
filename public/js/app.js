@@ -820,7 +820,7 @@ class App {
       name: product?.name || parsed.item,
       category: product?.category || this.productCatalog.inferCategory(parsed.item),
       quantity: parsed.quantity || 1,
-      unit: parsed.unit || (product?.size || 'pcs'),
+      unit: parsed.unit || (this.productCatalog.getDefaultSize?.(product) || product?.size || 'pcs'),
       productId: product?.id,
       completed: false
     };
@@ -917,7 +917,7 @@ class App {
       name: product?.name || reminder.name,
       category: product?.category || reminder.category || 'Other',
       quantity: 1,
-      unit: product?.size || 'pcs',
+      unit: this.productCatalog?.getDefaultSize?.(product) || product?.size || 'pcs',
       productId: product?.id ?? reminder.productId ?? undefined,
       completed: false
     };
@@ -1012,7 +1012,7 @@ class App {
       name: product.name,
       category: product.category || this.productCatalog?.inferCategory?.(product.name) || 'Other',
       quantity: 1,
-      unit: product.size || 'pcs',
+      unit: this.productCatalog?.getDefaultSize?.(product) || product.size || 'pcs',
       productId: product.id,
       completed: false
     };

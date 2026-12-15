@@ -286,6 +286,9 @@ export const TRANSLATIONS = {
     fxLiveNote: 'Live FX ({date})',
     budgetOriginNote: 'Saved as {native} in {region} • converted via {source}',
     sampleCatalogUsdNote: 'Catalog prices are sample USD estimates converted for display.',
+    sampleUsdFallbackBadge: 'USD est.',
+    catalogRegionalMixedNote: '{regional} items use {region} sample prices/packs; {fallback} use converted sample USD estimates.',
+    catalogRegionalAllNote: 'All {total} items use {region} sample prices/packs.',
   },
   'hi-IN': {
     brandTitle: 'वॉइस असिस्टेंट',
@@ -414,6 +417,9 @@ export const TRANSLATIONS = {
     fxLiveNote: 'लाइव FX ({date})',
     budgetOriginNote: '{region} में {native} के रूप में सहेजा गया • {source} द्वारा परिवर्तित',
     sampleCatalogUsdNote: 'कैटलॉग कीमतें नमूना USD अनुमान हैं जिन्हें प्रदर्शन के लिए बदला गया है।',
+    sampleUsdFallbackBadge: 'USD अनुमान',
+    catalogRegionalMixedNote: '{regional} आइटम {region} की नमूना कीमतों/पैक का उपयोग करते हैं; {fallback} परिवर्तित नमूना USD अनुमान का उपयोग करते हैं।',
+    catalogRegionalAllNote: 'सभी {total} आइटम {region} की नमूना कीमतों/पैक का उपयोग करते हैं।',
   },
   'te-IN': {
     brandTitle: 'వాయిస్ అసిస్టెంట్',
@@ -542,6 +548,9 @@ export const TRANSLATIONS = {
     fxLiveNote: 'లైవ్ FX ({date})',
     budgetOriginNote: '{region}లో {native}గా సేవ్ చేయబడింది • {source} ద్వారా మార్చబడింది',
     sampleCatalogUsdNote: 'కేటలాగ్ ధరలు ప్రదర్శన కోసం మార్చబడిన నమూనా USD అంచనాలు.',
+    sampleUsdFallbackBadge: 'USD అంచనా',
+    catalogRegionalMixedNote: '{regional} వస్తువులు {region} నమూనా ధరలు/ప్యాక్‌లను ఉపయోగిస్తాయి; {fallback} మార్చబడిన నమూనా USD అంచనాలను ఉపయోగిస్తాయి.',
+    catalogRegionalAllNote: 'మొత్తం {total} వస్తువులు {region} నమూనా ధరలు/ప్యాక్‌లను ఉపయోగిస్తాయి.',
   },
   'ta-IN': {
     brandTitle: 'குரல் உதவியாளர்',
@@ -670,6 +679,9 @@ export const TRANSLATIONS = {
     fxLiveNote: 'நேரலை FX ({date})',
     budgetOriginNote: '{region} இல் {native} ஆகச் சேமிக்கப்பட்டது • {source} வழியாக மாற்றப்பட்டது',
     sampleCatalogUsdNote: 'பட்டியல் விலைகள் காட்சிக்காக மாற்றப்பட்ட மாதிரி USD மதிப்பீடுகள்.',
+    sampleUsdFallbackBadge: 'USD மதிப்பீடு',
+    catalogRegionalMixedNote: '{regional} பொருட்கள் {region} மாதிரி விலைகள்/பேக்குகளைப் பயன்படுத்துகின்றன; {fallback} மாற்றப்பட்ட மாதிரி USD மதிப்பீடுகளைப் பயன்படுத்துகின்றன.',
+    catalogRegionalAllNote: 'அனைத்து {total} பொருட்களும் {region} மாதிரி விலைகள்/பேக்குகளைப் பயன்படுத்துகின்றன.',
   },
 };
 
