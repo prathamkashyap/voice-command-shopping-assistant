@@ -280,11 +280,15 @@
                 <button type="button" class="prompt-chip" data-prompt="undo">
                   <svg class="chip-icon" aria-hidden="true"><use href="#icon-undo"/></svg><span>Undo</span>
                 </button>
+                <button type="button" class="prompt-chip" data-action="open-recipes" aria-label="Open recipe to cart">
+                  <svg class="chip-icon" aria-hidden="true"><use href="#icon-sparkles"/></svg><span data-i18n="recipesChipLabel">Recipes</span>
+                </button>
                 <button type="button" class="prompt-chip" data-prompt="help">
                   <svg class="chip-icon" aria-hidden="true"><use href="#icon-info"/></svg><span>Help</span>
                 </button>
               </div>
             </div>
+            <div class="voice-command-feed" id="voiceCommandFeed" hidden aria-label="Recent voice and text commands"></div>
           </section>
 
           <section class="budget-summary-card card" aria-label="Budget summary">
@@ -455,6 +459,7 @@
         </div>
         <div class="card catalog-basket-bar" id="catalogBasketBar"></div>
         <div class="card weekly-offers-banner" id="weeklyOffersBanner" hidden></div>
+        <section class="card recipe-to-cart-section" id="recipeToCartSection" aria-label="Recipe to Cart"></section>
         <div class="catalog-grid" id="catalogGrid"></div>
       </section>
 

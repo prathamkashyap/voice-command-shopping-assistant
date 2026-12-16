@@ -41,6 +41,9 @@ export class UI {
     this.catalogSearch = '';
     this.catalogOrganicOnly = false;
     this.catalogDealsOnly = false;
+    this.selectedRecipeId = null;
+    this.selectedRecipeServings = null;
+    this.selectedRecipeIngredientKeys = null;
     this.initTheme();
     this.initBudgetCap();
     this.initModalDismissal();
@@ -170,6 +173,7 @@ export class UI {
     if (this.activeComparison) this.renderComparison(this.activeComparison);
     this.renderCatalogPage();
     this.renderBudgetInsights();
+    this.renderVoiceCommandFeed(this.app?.voiceCommandHistory || []);
     this.updateCartSummary();
     this.updateNotificationBadge();
   }
@@ -806,10 +810,15 @@ export class UI {
     }
   }
 
-  showRecognizedText(text, isFinal = true) {
+  showRecognizedText(text, isFinal = true, { confidence = null } = {}) {
     if (!this.recognizedTextEl) return;
-    this.recognizedTextEl.innerHTML = `<span class="rt-label">${isFinal ? 'You said' : 'Listening…'}</span>${this.escapeHtml(text)}`;
+    const lowConfidence = isFinal && typeof confidence === 'number' && Number.isFinite(confidence) && confidence < 0.55;
+    const hintHtml = lowConfidence
+      ? ` <span class="rt-confidence-hint">Low confidence (${Math.round(confidence * 100)}%) — tap to edit</span>`
+      : '';
+    this.recognizedTextEl.innerHTML = `<span class="rt-label">${isFinal ? 'You said' : 'Listening…'}</span>${this.escapeHtml(text)}${hintHtml}`;
     this.recognizedTextEl.classList.toggle('is-final', isFinal);
+    this.recognizedTextEl.classList.toggle('is-low-confidence', lowConfidence);
     const textCommandEl = document.getElementById('textCommand');
     if (textCommandEl && isFinal) {
       textCommandEl.value = text;
@@ -1712,6 +1721,7 @@ export class UI {
   }
 
   renderCatalogPage() {
+    this.renderRecipeToCart();
     const grid = document.getElementById('catalogGrid');
     const basketBar = document.getElementById('catalogBasketBar');
     if (!grid || !this.app?.productCatalog) return;
@@ -2776,5 +2786,275 @@ export class UI {
       card.append(head, title, msg, actions);
       listEl.appendChild(card);
     }
+  }
+
+  renderVoiceCommandFeed(entries = []) {
+    const feedEl = document.getElementById('voiceCommandFeed');
+    if (!feedEl) return;
+    const items = Array.isArray(entries) ? entries.slice(0, 6) : [];
+    if (items.length === 0) {
+      feedEl.hidden = true;
+      feedEl.innerHTML = '';
+      return;
+    }
+
+    feedEl.hidden = false;
+    feedEl.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'voice-feed-header';
+    const title = document.createElement('span');
+    title.className = 'voice-feed-title';
+    title.textContent = translate('voiceFeedTitle', this.currentLanguage);
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'btn btn-ghost btn-sm voice-feed-clear-btn';
+    clearBtn.textContent = translate('voiceFeedClearBtn', this.currentLanguage);
+    clearBtn.addEventListener('click', () => {
+      this.app?.clearVoiceCommandHistory?.();
+    });
+    header.append(title, clearBtn);
+    feedEl.appendChild(header);
+
+    const list = document.createElement('div');
+    list.className = 'voice-feed-list';
+
+    for (const entry of items) {
+      const row = document.createElement('div');
+      row.className = `voice-feed-item${entry.status === 'error' ? ' is-error' : ''}`;
+
+      const copy = document.createElement('div');
+      copy.className = 'voice-feed-copy';
+
+      const cmdLine = document.createElement('div');
+      cmdLine.className = 'voice-feed-command';
+      const badge = document.createElement('span');
+      badge.className = 'voice-feed-source';
+      badge.textContent = entry.source === 'voice' ? 'Voice' : 'Text';
+      const cmdText = document.createElement('span');
+      cmdText.textContent = entry.command || '';
+      cmdLine.append(badge, cmdText);
+      copy.appendChild(cmdLine);
+
+      if (entry.reply) {
+        const replyLine = document.createElement('div');
+        replyLine.className = 'voice-feed-reply';
+        replyLine.textContent = entry.reply;
+        copy.appendChild(replyLine);
+      }
+
+      const rerunBtn = document.createElement('button');
+      rerunBtn.type = 'button';
+      rerunBtn.className = 'btn btn-ghost btn-sm voice-feed-rerun-btn';
+      rerunBtn.textContent = translate('voiceFeedRerunBtn', this.currentLanguage);
+      rerunBtn.addEventListener('click', () => {
+        const input = document.getElementById('textCommand');
+        if (input) input.value = entry.command;
+        this.app?.processCommand?.(entry.command, { source: 'text' });
+      });
+
+      row.append(copy, rerunBtn);
+      list.appendChild(row);
+    }
+
+    feedEl.appendChild(list);
+  }
+
+  selectRecipe(recipeId) {
+    if (!recipeId) return;
+    this.selectedRecipeId = recipeId;
+    this.selectedRecipeServings = null;
+    this.selectedRecipeIngredientKeys = null;
+    this.renderRecipeToCart();
+  }
+
+  renderRecipeToCart() {
+    const sectionEl = document.getElementById('recipeToCartSection');
+    const engine = this.app?.recipeEngine;
+    if (!sectionEl || !engine) return;
+
+    const recipes = engine.getRecipes({ regionCode: this.currentRegion });
+    if (!recipes.length) {
+      sectionEl.hidden = true;
+      sectionEl.innerHTML = '';
+      return;
+    }
+    sectionEl.hidden = false;
+
+    if (!this.selectedRecipeId || !recipes.some((r) => r.id === this.selectedRecipeId)) {
+      this.selectedRecipeId = recipes[0].id;
+      this.selectedRecipeServings = recipes[0].baseServings;
+      this.selectedRecipeIngredientKeys = null;
+    }
+
+    const plan = engine.buildRecipeCartPlan(this.selectedRecipeId, {
+      servings: this.selectedRecipeServings,
+      regionCode: this.currentRegion,
+      selectedIngredientKeys: this.selectedRecipeIngredientKeys,
+    });
+    if (!plan) return;
+    this.selectedRecipeServings = plan.servings;
+    if (!this.selectedRecipeIngredientKeys) {
+      this.selectedRecipeIngredientKeys = plan.items.filter((i) => i.selected).map((i) => i.key);
+    }
+
+    sectionEl.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'recipe-header';
+    const titleWrap = document.createElement('div');
+    const title = document.createElement('h3');
+    title.textContent = translate('recipeToCartTitle', this.currentLanguage);
+    const subtitle = document.createElement('p');
+    subtitle.className = 'page-subtitle';
+    subtitle.textContent = translate('recipeToCartSubtitle', this.currentLanguage);
+    titleWrap.append(title, subtitle);
+    header.appendChild(titleWrap);
+    sectionEl.appendChild(header);
+
+    const tabs = document.createElement('div');
+    tabs.className = 'recipe-tabs';
+    tabs.setAttribute('role', 'tablist');
+    for (const r of recipes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `recipe-tab-btn${r.id === plan.recipe.id ? ' active' : ''}`;
+      btn.dataset.recipeId = r.id;
+      btn.textContent = r.name;
+      btn.addEventListener('click', () => this.selectRecipe(r.id));
+      tabs.appendChild(btn);
+    }
+    sectionEl.appendChild(tabs);
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'recipe-meta-row';
+    const metaCopy = document.createElement('div');
+    metaCopy.className = 'recipe-meta-copy';
+    const summaryEl = document.createElement('p');
+    summaryEl.className = 'recipe-summary';
+    summaryEl.textContent = `${plan.recipe.summary} (${plan.recipe.prepTimeMin} min)`;
+    metaCopy.appendChild(summaryEl);
+
+    const servingsWrap = document.createElement('div');
+    servingsWrap.className = 'recipe-servings-stepper';
+    const servingsLabel = document.createElement('span');
+    servingsLabel.className = 'recipe-servings-label';
+    servingsLabel.textContent = translate('recipeServingsLabel', this.currentLanguage);
+    const decBtn = document.createElement('button');
+    decBtn.type = 'button';
+    decBtn.className = 'qty-btn dec';
+    decBtn.setAttribute('aria-label', 'Decrease servings');
+    decBtn.textContent = '−';
+    decBtn.disabled = plan.servings <= 1;
+    decBtn.addEventListener('click', () => {
+      this.selectedRecipeServings = Math.max(1, plan.servings - 1);
+      this.renderRecipeToCart();
+    });
+    const servVal = document.createElement('span');
+    servVal.className = 'recipe-servings-val';
+    servVal.textContent = String(plan.servings);
+    const incBtn = document.createElement('button');
+    incBtn.type = 'button';
+    incBtn.className = 'qty-btn inc';
+    incBtn.setAttribute('aria-label', 'Increase servings');
+    incBtn.textContent = '+';
+    incBtn.addEventListener('click', () => {
+      this.selectedRecipeServings = Math.min(12, plan.servings + 1);
+      this.renderRecipeToCart();
+    });
+    servingsWrap.append(servingsLabel, decBtn, servVal, incBtn);
+    metaRow.append(metaCopy, servingsWrap);
+    sectionEl.appendChild(metaRow);
+
+    const ingList = document.createElement('div');
+    ingList.className = 'recipe-ingredients-list';
+    for (const item of plan.items) {
+      const row = document.createElement('label');
+      row.className = `recipe-ingredient-row${item.inCart ? ' is-in-cart' : ''}`;
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'recipe-ingredient-check';
+      cb.checked = Boolean(item.selected);
+      cb.addEventListener('change', () => {
+        const set = new Set(this.selectedRecipeIngredientKeys || []);
+        if (cb.checked) set.add(item.key);
+        else set.delete(item.key);
+        this.selectedRecipeIngredientKeys = [...set];
+        this.renderRecipeToCart();
+      });
+
+      const info = document.createElement('div');
+      info.className = 'recipe-ingredient-info';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'recipe-ingredient-name';
+      nameEl.textContent = item.name;
+      const qtyEl = document.createElement('span');
+      qtyEl.className = 'recipe-ingredient-qty';
+      qtyEl.textContent = `${item.quantity} × ${item.unit}`;
+      info.append(nameEl, qtyEl);
+
+      const right = document.createElement('div');
+      right.className = 'recipe-ingredient-side';
+      if (item.inCart) {
+        const badge = document.createElement('span');
+        badge.className = 'recipe-in-cart-badge';
+        badge.textContent = translate('recipeInBasketBadge', this.currentLanguage);
+        right.appendChild(badge);
+      }
+      if (item.lineTotalUsd !== null) {
+        const priceEl = document.createElement('span');
+        priceEl.className = 'recipe-ingredient-price';
+        priceEl.textContent = this.formatPrice(item.lineTotalUsd);
+        right.appendChild(priceEl);
+      }
+
+      row.append(cb, info, right);
+      ingList.appendChild(row);
+    }
+    sectionEl.appendChild(ingList);
+
+    const footer = document.createElement('div');
+    footer.className = 'recipe-footer';
+    const costNote = document.createElement('div');
+    costNote.className = 'recipe-cost-note';
+    costNote.textContent = plan.missingCount === 0
+      ? translate('recipeAllInBasket', this.currentLanguage)
+      : `Missing ${plan.missingCount}/${plan.totalCount} • Est. ${this.formatPrice(plan.missingCostUsd)} (Full: ${this.formatPrice(plan.totalCostUsd)})`;
+
+    const actions = document.createElement('div');
+    actions.className = 'recipe-footer-actions';
+
+    const addMissingBtn = document.createElement('button');
+    addMissingBtn.type = 'button';
+    addMissingBtn.className = 'btn btn-primary btn-sm';
+    addMissingBtn.id = 'recipeAddMissingBtn';
+    addMissingBtn.textContent = translate('recipeAddMissingBtn', this.currentLanguage);
+    addMissingBtn.disabled = plan.missingCount === 0;
+    addMissingBtn.addEventListener('click', () => {
+      this.app?.addRecipeToCart?.(plan.recipe.id, {
+        servings: plan.servings,
+        onlyMissing: true,
+        selectedIngredientKeys: this.selectedRecipeIngredientKeys,
+      });
+    });
+
+    const addAllBtn = document.createElement('button');
+    addAllBtn.type = 'button';
+    addAllBtn.className = 'btn btn-ghost btn-sm';
+    addAllBtn.id = 'recipeAddAllBtn';
+    addAllBtn.textContent = translate('recipeAddAllBtn', this.currentLanguage);
+    addAllBtn.disabled = !this.selectedRecipeIngredientKeys?.length;
+    addAllBtn.addEventListener('click', () => {
+      this.app?.addRecipeToCart?.(plan.recipe.id, {
+        servings: plan.servings,
+        onlyMissing: false,
+        selectedIngredientKeys: this.selectedRecipeIngredientKeys,
+      });
+    });
+
+    actions.append(addMissingBtn, addAllBtn);
+    footer.append(costNote, actions);
+    sectionEl.appendChild(footer);
   }
 }

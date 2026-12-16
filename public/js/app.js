@@ -5,6 +5,7 @@ import { ProductCatalog } from './product-catalog.js';
 import { RecommendationEngine } from './recommendation-engine.js';
 import { WeeklyOfferEngine } from './offer-engine.js';
 import { NotificationManager } from './notification-manager.js';
+import { RecipeEngine } from './recipe-engine.js';
 import { UI } from './ui.js';
 import { syncManager } from './sync-manager.js';
 import { getRuntimeMode, initializeFirebase } from './firebase-bootstrap.js';
@@ -25,6 +26,7 @@ class App {
     this.productCatalog = new ProductCatalog();
     this.recommendationEngine = new RecommendationEngine(this.shoppingList, this.productCatalog, { syncManager: this.syncManager });
     this.offerEngine = new WeeklyOfferEngine(this.productCatalog);
+    this.recipeEngine = new RecipeEngine(this.productCatalog, this.shoppingList);
     this.notificationManager = new NotificationManager({
       shoppingList: this.shoppingList,
       recommendationEngine: this.recommendationEngine,
@@ -43,6 +45,7 @@ class App {
     this.lastIntent = null;
     this.activeCategory = 'All';
     this.itemSearchQuery = '';
+    this.voiceCommandHistory = [];
 
     this.ui = new UI(this);
     this.voiceRecognition = new VoiceRecognition({
@@ -53,7 +56,14 @@ class App {
         this.speak('Sorry, there was an error with voice recognition.');
       },
       onInterimResult: (transcript) => this.ui.showRecognizedText(transcript, false),
-      onResult: (transcript) => this.handleVoiceResult(transcript),
+      onResult: (transcript, meta) => this.handleVoiceResult(transcript, meta),
+      onAutoPause: (message) => {
+        this.continuousVoice = false;
+        localStorage.setItem('voice_shopping_continuous', 'false');
+        this.ui.setContinuousVoiceUI(false);
+        this.ui.setListeningState(false);
+        this.ui.showToast(message, 'info');
+      },
       onNoSupport: () => {
         this.ui.showToast('Speech recognition not supported in this browser', 'warning');
         const micBtn = document.getElementById('micButton');
@@ -252,9 +262,9 @@ class App {
     this.ui.showToast(this.ttsEnabled ? 'Voice feedback enabled' : 'Voice feedback muted', 'info');
   }
 
-  handleVoiceResult(transcript) {
-    this.ui.showRecognizedText(transcript, true);
-    this.processCommand(transcript);
+  handleVoiceResult(transcript, meta = {}) {
+    this.ui.showRecognizedText(transcript, true, { confidence: meta?.confidence ?? null });
+    this.processCommand(transcript, { source: 'voice', confidence: meta?.confidence ?? null });
   }
 
   setupEventListeners() {
@@ -286,6 +296,11 @@ class App {
         if (action === 'focus-search') {
           this.ui.setPage('catalog');
           document.getElementById('catalogSearchInput')?.focus();
+          return;
+        }
+        if (action === 'open-recipes') {
+          this.ui.setPage('catalog');
+          document.getElementById('recipeToCartSection')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
           return;
         }
         if (action === 'focus-modify') {
@@ -584,12 +599,35 @@ class App {
     await this.processCommand(text);
   }
 
-  async processCommand(text) {
-    this.ui.showRecognizedText(text, true);
+  recordVoiceCommand(command, { source = 'text', status = 'success', reply = '' } = {}) {
+    const clean = String(command || '').trim();
+    if (!clean) return;
+    this.voiceCommandHistory.unshift({
+      command: clean,
+      source,
+      status,
+      reply: String(reply || '').trim(),
+      timestamp: Date.now()
+    });
+    if (this.voiceCommandHistory.length > 6) {
+      this.voiceCommandHistory.length = 6;
+    }
+    this.ui.renderVoiceCommandFeed?.(this.voiceCommandHistory);
+  }
+
+  clearVoiceCommandHistory() {
+    this.voiceCommandHistory = [];
+    this.ui.renderVoiceCommandFeed?.([]);
+  }
+
+  async processCommand(text, { source = 'text', confidence = null } = {}) {
+    this.ui.showRecognizedText(text, true, { confidence });
     this.ui.setStatus('processing');
+    this._lastMetaReply = '';
 
     if (this.handleMetaCommand(text)) {
       this.ui.setStatus('success');
+      this.recordVoiceCommand(text, { source, status: 'success', reply: this._lastMetaReply });
       return;
     }
 
@@ -598,17 +636,19 @@ class App {
       const intent = await this.intentParser.parse(text, locale);
       this.lastIntent = intent;
       this.ui.updateDiagnostics(intent);
-      
-      await this.executeIntent(intent);
+
+      const phrases = await this.executeIntent(intent);
       this.ui.setStatus('success');
+      this.recordVoiceCommand(text, { source, status: 'success', reply: Array.isArray(phrases) ? phrases.join('. ') : '' });
     } catch (error) {
       this.errorTracker?.captureException(error, {
-        source: 'processCommand', 
+        source: 'processCommand',
         commandLength: text.length
       });
       this.ui.setStatus('error');
       this.ui.showToast(error.message, 'error');
       this.speak("I couldn't process that command.");
+      this.recordVoiceCommand(text, { source, status: 'error', reply: error.message });
     }
   }
 
@@ -642,6 +682,7 @@ class App {
       .toLowerCase()
       .trim();
     const say = (message, type = 'info') => {
+      this._lastMetaReply = message;
       this.ui.showToast(message, type);
       this.speak(message);
     };
@@ -858,6 +899,45 @@ class App {
       return true;
     }
 
+    if (/^(?:show|open|browse|view)?\s*(?:all\s+)?recipes?\b|^(?:recipe\s+ideas|what\s+can\s+i\s+cook)\b/.test(command)) {
+      this.ui.setPage('catalog');
+      document.getElementById('recipeToCartSection')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      const recipes = this.recipeEngine.getRecipes({ regionCode: this.ui.currentRegion });
+      say(`Showing ${recipes.length} recipes. Pick one to add missing ingredients to your basket.`, 'info');
+      return true;
+    }
+
+    const recipeIngMatch = command.match(/^(?:what(?:'s| is| do i need)|show\s+ingredients|ingredients)\s+(?:in|for)\s+(.+)$/i);
+    if (recipeIngMatch) {
+      const query = recipeIngMatch[1].trim();
+      const recipe = this.recipeEngine.findRecipe(query);
+      if (!recipe) {
+        say(`No recipe found matching ${query}.`, 'warning');
+      } else {
+        this.ui.selectRecipe(recipe.id);
+        this.ui.setPage('catalog');
+        const plan = this.recipeEngine.buildRecipeCartPlan(recipe.id, { regionCode: this.ui.currentRegion });
+        const ingList = plan.items.map((i) => `${i.name}${i.inCart ? ' (in basket)' : ''}`).join(', ');
+        say(`${recipe.name} needs: ${ingList}.`, 'info');
+      }
+      return true;
+    }
+
+    const recipeAddMatch = command.match(/^(?:add\s+ingredients\s+for|cook|make|prepare|shop\s+for)\s+(.+)$/i);
+    if (recipeAddMatch) {
+      const query = recipeAddMatch[1].trim();
+      const recipe = this.recipeEngine.findRecipe(query);
+      if (recipe) {
+        const res = this.addRecipeToCart(recipe.id, { onlyMissing: true });
+        if (res) {
+          this._lastMetaReply = res.addedItems.length > 0
+            ? `Added ${res.addedItems.length} ingredient(s) for ${recipe.name}.`
+            : `All ingredients for ${recipe.name} are already in your basket.`;
+        }
+        return true;
+      }
+    }
+
     return false;
   }
 
@@ -986,6 +1066,7 @@ class App {
     if (speechPhrases.length > 0) {
       this.speak(speechPhrases.join('. '));
     }
+    return speechPhrases;
   }
 
   async executeSingleItemCommand(action, itemData) {
@@ -1334,6 +1415,28 @@ class App {
     const product = offer?.product || offer;
     if (!product?.name) return false;
     return this.addComparisonProduct(product);
+  }
+
+  addRecipeToCart(recipeOrId, options = {}) {
+    if (guardReadOnly(this)) return null;
+    try {
+      const result = this.recipeEngine.addRecipeToCart(recipeOrId, {
+        ...options,
+        regionCode: this.ui.currentRegion
+      });
+      this.ui.render();
+      this.updateSuggestions();
+      const count = result.addedItems.length;
+      const message = count > 0
+        ? `Added ${count} ingredient${count === 1 ? '' : 's'} for ${result.recipe.name}`
+        : `All ingredients for ${result.recipe.name} are already in your basket`;
+      this.ui.showToast(message, count > 0 ? 'success' : 'info');
+      this.speak(message);
+      return result;
+    } catch (error) {
+      this.ui.showToast(error.message, 'warning');
+      return null;
+    }
   }
 
   updateSuggestions() {
