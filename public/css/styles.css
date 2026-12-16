@@ -3172,6 +3172,7 @@ body {
   .movable-basket-panel,
   #archModal,
   #pairModal,
+  #notificationsModal,
   #exportModal .modal-header,
   #exportModal .export-tabs,
   #exportModal .modal-actions-row,
@@ -3197,4 +3198,217 @@ body {
     max-height: none;
     overflow: visible;
   }
+}
+
+/* ============ Stage 6 Notification Center & Weekly Offer Engine ============ */
+
+.notif-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--error);
+  color: #FFFFFF;
+  font-size: 0.625rem;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+
+.notifications-modal-card {
+  max-width: 580px;
+}
+
+.notifications-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.notifications-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.notifications-permission-status {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.notifications-permission-status:empty {
+  display: none;
+}
+
+.notifications-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.notification-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  background: var(--surface-muted);
+  transition: border-color var(--transition), opacity var(--transition);
+}
+
+.notification-item.is-read {
+  opacity: 0.72;
+  border-left-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.notification-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notification-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.notification-type-badge--restock {
+  background: var(--error-light);
+  color: var(--error);
+}
+
+.notification-type-badge--offer {
+  background: var(--warning-light);
+  color: var(--warning);
+}
+
+.notification-type-badge--budget {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.notification-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.notification-message {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.notification-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.weekly-offers-banner {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-left: 3px solid var(--warning);
+  background: var(--surface);
+}
+
+.weekly-offers-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.weekly-offers-banner-head h3 {
+  font-size: 0.9375rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.weekly-offers-meta {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.weekly-offers-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.weekly-offer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.weekly-offer-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.catalog-match-badge {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.catalog-match-badge--on_list {
+  background: var(--success-light);
+  color: var(--success);
+}
+
+.catalog-match-badge--restock_due {
+  background: var(--error-light);
+  color: var(--error);
+}
+
+.catalog-match-badge--weekly_spotlight {
+  background: var(--primary-light);
+  color: var(--primary);
 }

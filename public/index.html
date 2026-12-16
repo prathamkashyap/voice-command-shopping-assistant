@@ -108,6 +108,14 @@
             </svg>
           </button>
 
+          <button id="notificationsToggle" class="header-action-btn" title="Notifications &amp; Weekly Alerts" aria-label="Notifications">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="notif-badge" id="notifBadge" hidden>0</span>
+          </button>
+
           <button id="themeToggle" class="header-action-btn" title="Toggle dark mode" aria-label="Toggle theme">
             <span class="theme-icon">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -446,6 +454,7 @@
           </div>
         </div>
         <div class="card catalog-basket-bar" id="catalogBasketBar"></div>
+        <div class="card weekly-offers-banner" id="weeklyOffersBanner" hidden></div>
         <div class="catalog-grid" id="catalogGrid"></div>
       </section>
 
@@ -680,6 +689,37 @@
           <div class="pair-section">
             <a id="localModeSwitchLink" class="btn btn-ghost btn-sm" href="?mode=local">Use local-only device list</a>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Notifications Center Modal -->
+    <div class="modal-backdrop" id="notificationsModal" aria-hidden="true">
+      <div class="modal-card notifications-modal-card" role="dialog" aria-modal="true" aria-label="Notifications center">
+        <div class="modal-header">
+          <h3>
+            <svg class="modal-title-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span data-i18n="notificationsTitle">Notifications</span>
+            <span class="count-badge" id="notificationsUnreadBadge">0</span>
+          </h3>
+          <button class="icon-btn" id="closeNotificationsModal" aria-label="Close notifications"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        </div>
+        <div class="modal-body">
+          <div class="notifications-toolbar">
+            <label class="organic-toggle browser-alerts-toggle">
+              <input type="checkbox" id="browserNotifToggle">
+              <span data-i18n="browserAlertsLabel">Browser alerts</span>
+            </label>
+            <span class="notifications-permission-status" id="browserNotifStatus"></span>
+            <div class="notifications-toolbar-actions">
+              <button type="button" id="markAllReadBtn" class="btn btn-ghost btn-sm" data-i18n="markAllReadBtn">Mark all read</button>
+              <button type="button" id="clearNotificationsBtn" class="btn btn-ghost btn-sm" data-i18n="clearNotificationsBtn">Clear all</button>
+            </div>
+          </div>
+          <div class="notifications-list" id="notificationsList"></div>
         </div>
       </div>
     </div>

@@ -161,6 +161,7 @@ export class UI {
     this.renderCatalogPage();
     this.renderBudgetInsights();
     this.updateCartSummary();
+    this.updateNotificationBadge();
   }
 
   renderShoppingList() {
@@ -326,6 +327,7 @@ export class UI {
 
     this.renderDashboard();
     this.renderMovableBasket();
+    this.updateNotificationBadge();
   }
 
   createListItemElement(item) {
@@ -1605,12 +1607,29 @@ export class UI {
       });
     }
 
+    const matchedWeekly = this.app.offerEngine?.getMatchedWeeklyOffers?.({
+      shoppingList: this.app.shoppingList,
+      recommendationEngine: this.app.recommendationEngine,
+      regionCode: this.currentRegion,
+    }) || null;
+    this.renderWeeklyOffersBanner(matchedWeekly);
+
+    const matchedOfferByKey = new Map();
+    for (const o of (matchedWeekly?.offers || [])) {
+      if (o.productId != null) matchedOfferByKey.set(`id:${o.productId}`, o);
+      if (o.name) matchedOfferByKey.set(`name:${String(o.name).toLowerCase()}`, o);
+    }
+    const getWeeklyOffer = (p) =>
+      matchedOfferByKey.get(`id:${p.id}`) || matchedOfferByKey.get(`name:${String(p.name || '').toLowerCase()}`) || null;
+
     let results = this.app.productCatalog.search({
       query: this.catalogSearch || undefined,
       isOrganic: this.catalogOrganicOnly ? true : undefined,
     });
-    if (this.catalogDealsOnly && typeof this.app.productCatalog.getDeal === 'function') {
-      results = results.filter((p) => Boolean(this.app.productCatalog.getDeal(p)));
+    if (this.catalogDealsOnly) {
+      results = results.filter((p) =>
+        Boolean(getWeeklyOffer(p) || (typeof this.app.productCatalog.getDeal === 'function' && this.app.productCatalog.getDeal(p, this.currentRegion)))
+      );
     }
 
     grid.innerHTML = '';
@@ -1629,9 +1648,23 @@ export class UI {
         : null;
       const displayBrand = offer?.brand || product.brand;
       const displaySize = offer?.size || product.size;
-      const deal = typeof this.app.productCatalog.getDeal === 'function'
-        ? this.app.productCatalog.getDeal(product)
+      const coreDeal = typeof this.app.productCatalog.getDeal === 'function'
+        ? this.app.productCatalog.getDeal(product, this.currentRegion)
         : null;
+      const weeklyOffer = getWeeklyOffer(product);
+      const deal = coreDeal || (weeklyOffer ? {
+        badge: weeklyOffer.badge,
+        originalPrice: weeklyOffer.originalPriceUsd,
+        originalNativePrice: weeklyOffer.originalNativePrice,
+      } : null);
+      let matchBadgeHtml = '';
+      if (weeklyOffer?.matchType === 'on_list') {
+        matchBadgeHtml = `<span class="catalog-match-badge catalog-match-badge--on_list">${this.escapeHtml(translate('matchedToBasketBadge', this.currentLanguage))}</span>`;
+      } else if (weeklyOffer?.matchType === 'restock_due') {
+        matchBadgeHtml = `<span class="catalog-match-badge catalog-match-badge--restock_due">${this.escapeHtml(translate('matchedToRestockBadge', this.currentLanguage))}</span>`;
+      } else if (weeklyOffer?.isWeeklySpotlight) {
+        matchBadgeHtml = `<span class="catalog-match-badge catalog-match-badge--weekly_spotlight">${this.escapeHtml(translate('weeklySpotlightBadge', this.currentLanguage))}</span>`;
+      }
       const isFallbackUsd = this.currentRegion !== 'US' && offer?.isSampleUsdFallback;
       const originalPriceText = deal
         ? (offer && !offer.isSampleUsdFallback && this.currentCurrency === offer.currency && Number.isFinite(deal.originalNativePrice)
@@ -1653,6 +1686,7 @@ export class UI {
           </div>
           <div class="catalog-badges">
             ${deal ? `<span class="catalog-deal-badge">${this.escapeHtml(deal.badge)}</span>` : ''}
+            ${matchBadgeHtml}
             ${isFallbackUsd ? `<span class="catalog-fallback-badge">${this.escapeHtml(translate('sampleUsdFallbackBadge', this.currentLanguage))}</span>` : ''}
             <span class="catalog-tag">${this.escapeHtml(product.category)}</span>
           </div>
@@ -2026,18 +2060,28 @@ export class UI {
       }
     }
 
+    const matchedWeekly = this.app?.offerEngine?.getMatchedWeeklyOffers?.({
+      shoppingList: this.app.shoppingList,
+      recommendationEngine: this.app.recommendationEngine,
+      regionCode: this.currentRegion,
+    }) || null;
     if (dealsValEl && this.app?.productCatalog) {
-      const products = this.app.productCatalog.getAll?.() || [];
-      let dealsCount = 0;
-      if (typeof this.app.productCatalog.getDeal === 'function') {
-        for (const p of products) {
-          if (this.app.productCatalog.getDeal(p, this.currentRegion)) dealsCount += 1;
+      let dealsCount = matchedWeekly ? matchedWeekly.offers.length : 0;
+      if (!matchedWeekly) {
+        const products = this.app.productCatalog.getAll?.() || [];
+        if (typeof this.app.productCatalog.getDeal === 'function') {
+          for (const p of products) {
+            if (this.app.productCatalog.getDeal(p, this.currentRegion)) dealsCount += 1;
+          }
         }
       }
       dealsValEl.textContent = `${dealsCount} deal${dealsCount === 1 ? '' : 's'}`;
     }
     if (dealsSubEl) {
-      dealsSubEl.textContent = translate('dashBrowseCatalog', this.currentLanguage);
+      const matchedCount = (matchedWeekly?.matchedOnListCount || 0) + (matchedWeekly?.matchedRestockCount || 0);
+      dealsSubEl.textContent = matchedCount > 0
+        ? `${matchedCount} matched to basket/restock`
+        : translate('dashBrowseCatalog', this.currentLanguage);
     }
 
     if (remValEl) {
@@ -2368,6 +2412,231 @@ export class UI {
 
       row.append(checkLabel, info, stepper, delBtn);
       itemsEl.appendChild(row);
+    }
+  }
+
+  renderWeeklyOffersBanner(matchedWeekly) {
+    const banner = document.getElementById('weeklyOffersBanner');
+    if (!banner) return;
+    if (!matchedWeekly || !matchedWeekly.offers || matchedWeekly.offers.length === 0) {
+      banner.hidden = true;
+      banner.innerHTML = '';
+      return;
+    }
+
+    banner.hidden = false;
+    banner.innerHTML = '';
+
+    const head = document.createElement('div');
+    head.className = 'weekly-offers-banner-head';
+
+    const title = document.createElement('h3');
+    title.textContent = `${translate('weeklyOffersTitle', this.currentLanguage)} (${matchedWeekly.weekWindow.dateRangeLabel})`;
+
+    const meta = document.createElement('span');
+    meta.className = 'weekly-offers-meta';
+    const matchedCount = matchedWeekly.matchedOnListCount + matchedWeekly.matchedRestockCount;
+    if (matchedCount > 0) {
+      meta.textContent = `${matchedCount} matched • est. ${this.formatPrice(matchedWeekly.potentialSavingsUsd)} savings`;
+    } else {
+      meta.textContent = `${matchedWeekly.offers.length} active offers`;
+    }
+    head.append(title, meta);
+    banner.appendChild(head);
+
+    const chipsWrap = document.createElement('div');
+    chipsWrap.className = 'weekly-offers-chips';
+
+    for (const offer of matchedWeekly.offers.slice(0, 6)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'weekly-offer-chip';
+      const tag = offer.matchType === 'on_list'
+        ? translate('matchedToBasketBadge', this.currentLanguage)
+        : offer.matchType === 'restock_due'
+          ? translate('matchedToRestockBadge', this.currentLanguage)
+          : translate('weeklySpotlightBadge', this.currentLanguage);
+      chip.textContent = `${offer.name} • ${offer.badge} (${tag})`;
+      chip.addEventListener('click', () => {
+        if (offer.matchType === 'on_list') {
+          this.setPage('studio');
+          return;
+        }
+        this.app?.addOfferProduct?.(offer);
+      });
+      chipsWrap.appendChild(chip);
+    }
+
+    banner.appendChild(chipsWrap);
+  }
+
+  updateNotificationBadge() {
+    const badge = document.getElementById('notifBadge');
+    const modalBadge = document.getElementById('notificationsUnreadBadge');
+    const toggleBtn = document.getElementById('notificationsToggle');
+    const mgr = this.app?.notificationManager;
+    const count = mgr ? mgr.getUnreadCount({ regionCode: this.currentRegion, currencyCode: this.currentCurrency, formatPrice: (usd) => this.formatPrice(usd) }) : 0;
+    if (badge) {
+      badge.hidden = count === 0;
+      badge.textContent = count > 99 ? '99+' : String(count);
+    }
+    if (modalBadge) {
+      modalBadge.textContent = String(count);
+    }
+    if (toggleBtn) {
+      const baseTitle = translate('notificationsTitle', this.currentLanguage);
+      toggleBtn.setAttribute('aria-label', count > 0 ? `${baseTitle} (${count})` : baseTitle);
+    }
+  }
+
+  toggleNotificationsModal(isOpen) {
+    const modal = document.getElementById('notificationsModal');
+    if (!modal) return;
+    const shouldOpen = typeof isOpen === 'boolean' ? isOpen : !modal.classList.contains('open');
+    if (shouldOpen) {
+      this.renderNotifications();
+    }
+    this._setModalVisibility(modal, shouldOpen, '#closeNotificationsModal');
+  }
+
+  renderNotifications() {
+    const listEl = document.getElementById('notificationsList');
+    const toggleEl = document.getElementById('browserNotifToggle');
+    const statusEl = document.getElementById('browserNotifStatus');
+    const markAllBtn = document.getElementById('markAllReadBtn');
+    const clearBtn = document.getElementById('clearNotificationsBtn');
+    const mgr = this.app?.notificationManager;
+    if (!listEl || !mgr) return;
+
+    const options = {
+      regionCode: this.currentRegion,
+      currencyCode: this.currentCurrency,
+      formatPrice: (usd) => this.formatPrice(usd),
+    };
+    const items = mgr.getNotifications(options);
+    const unreadCount = items.filter((n) => !n.read).length;
+
+    const badge = document.getElementById('notifBadge');
+    const modalBadge = document.getElementById('notificationsUnreadBadge');
+    if (badge) {
+      badge.hidden = unreadCount === 0;
+      badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+    }
+    if (modalBadge) modalBadge.textContent = String(unreadCount);
+    if (markAllBtn) markAllBtn.disabled = unreadCount === 0;
+    if (clearBtn) clearBtn.disabled = items.length === 0;
+
+    if (toggleEl) {
+      const supported = mgr.isBrowserSupported();
+      const perm = mgr.getPermissionStatus();
+      toggleEl.disabled = !supported || perm === 'denied';
+      toggleEl.checked = supported && perm === 'granted' && mgr.isBrowserAlertsEnabled();
+      if (statusEl) {
+        if (!supported) {
+          statusEl.textContent = 'Browser notifications are not supported in this environment.';
+        } else if (perm === 'denied') {
+          statusEl.textContent = 'Browser notifications are blocked in site settings.';
+        } else if (perm === 'granted' && mgr.isBrowserAlertsEnabled()) {
+          statusEl.textContent = 'Browser alerts enabled for high-priority restock and budget alerts.';
+        } else {
+          statusEl.textContent = '';
+        }
+      }
+    }
+
+    listEl.innerHTML = '';
+    if (items.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'no-results';
+      empty.textContent = translate('notificationsEmpty', this.currentLanguage);
+      listEl.appendChild(empty);
+      return;
+    }
+
+    const typeLabels = {
+      restock: translate('notifTypeRestock', this.currentLanguage),
+      offer: translate('notifTypeOffer', this.currentLanguage),
+      budget: translate('notifTypeBudget', this.currentLanguage),
+    };
+
+    for (const notif of items) {
+      const card = document.createElement('div');
+      card.className = `notification-item${notif.read ? ' is-read' : ''}`;
+      card.dataset.notifId = notif.id;
+
+      const head = document.createElement('div');
+      head.className = 'notification-item-head';
+      const typeBadge = document.createElement('span');
+      typeBadge.className = `notification-type-badge notification-type-badge--${notif.type}`;
+      typeBadge.textContent = typeLabels[notif.type] || notif.type;
+      head.appendChild(typeBadge);
+
+      const title = document.createElement('div');
+      title.className = 'notification-title';
+      title.textContent = notif.title;
+
+      const msg = document.createElement('div');
+      msg.className = 'notification-message';
+      msg.textContent = notif.message;
+
+      const actions = document.createElement('div');
+      actions.className = 'notification-actions';
+
+      if (notif.actionLabel) {
+        const actionBtn = document.createElement('button');
+        actionBtn.type = 'button';
+        actionBtn.className = 'btn btn-primary btn-sm notification-action-btn';
+        actionBtn.textContent = notif.actionLabel;
+        actionBtn.addEventListener('click', () => {
+          mgr.markRead(notif.id);
+          if (notif.actionType === 'add_reminder' && notif.actionPayload) {
+            this.app.addReminderItem(notif.actionPayload);
+          } else if (notif.actionType === 'add_offer' && notif.actionPayload) {
+            this.app.addOfferProduct?.(notif.actionPayload);
+          } else if (notif.actionType === 'view_deals') {
+            this.catalogDealsOnly = true;
+            const cb = document.getElementById('catalogDealsOnly');
+            if (cb) cb.checked = true;
+            this.setPage('catalog');
+            this.toggleNotificationsModal(false);
+            return;
+          } else if (notif.actionType === 'view_budget') {
+            this.setPage('budget');
+            this.toggleNotificationsModal(false);
+            return;
+          }
+          this.renderNotifications();
+          this.updateNotificationBadge();
+        });
+        actions.appendChild(actionBtn);
+      }
+
+      if (!notif.read) {
+        const readBtn = document.createElement('button');
+        readBtn.type = 'button';
+        readBtn.className = 'btn btn-ghost btn-sm notification-read-btn';
+        readBtn.textContent = 'Mark read';
+        readBtn.addEventListener('click', () => {
+          mgr.markRead(notif.id);
+          this.renderNotifications();
+          this.updateNotificationBadge();
+        });
+        actions.appendChild(readBtn);
+      }
+
+      const dismissBtn = document.createElement('button');
+      dismissBtn.type = 'button';
+      dismissBtn.className = 'btn btn-ghost btn-sm notification-dismiss-btn';
+      dismissBtn.textContent = translate('dismissBtn', this.currentLanguage);
+      dismissBtn.addEventListener('click', () => {
+        mgr.dismiss(notif.id);
+        this.renderNotifications();
+        this.updateNotificationBadge();
+      });
+      actions.appendChild(dismissBtn);
+
+      card.append(head, title, msg, actions);
+      listEl.appendChild(card);
     }
   }
 }
