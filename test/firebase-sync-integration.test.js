@@ -420,3 +420,75 @@ test('purchase history syncs idempotently, allows paired members, and enforces s
   await hostPairing.revokeMember({ db, authUid: owner, memberUid: guestUid });
   await assert.rejects(firestore.getDocFromServer(firestore.doc(otherDb, histDoc.path)), { code: 'permission-denied' });
 });
+
+test('Stage 7 — viewer role is read-only, owner can promote to editor, and settings/preferences syncs', { skip, timeout: 25000 }, async t => {
+  const { owner, db, otherDb, signedOutDb } = await createReceiptSessions(t);
+  const { PairingManager } = await import('../public/js/pairing-manager.js');
+  const guestAuth = getAuth(otherDb.app);
+  const guestUid = guestAuth.currentUser.uid;
+
+  const hostItem = firestore.doc(db, 'users', owner, 'shoppingList', 'viewer-item');
+  await firestore.setDoc(hostItem, { id: 'viewer-item', name: 'Apples', quantity: 2, updatedAt: firestore.serverTimestamp() });
+
+  const hostPrefs = firestore.doc(db, 'users', owner, 'settings', 'preferences');
+  await firestore.setDoc(hostPrefs, {
+    region: 'IN',
+    currency: 'INR',
+    budgetCap: { schemaVersion: 2, amount: 3000, currency: 'INR', region: 'IN', capUsd: 36 },
+    updatedAt: firestore.serverTimestamp(),
+    updatedBy: owner
+  });
+
+  // Pair guest as read-only viewer
+  const hostPairing = new PairingManager({ loadFirestore: async () => firestore });
+  const guestPairing = new PairingManager({ loadFirestore: async () => firestore });
+  const { code } = await hostPairing.createCode({ db, authUid: owner, role: 'viewer' });
+  const claimed = await guestPairing.claimCode({ db: otherDb, authUid: guestUid, code, deviceLabel: 'Viewer Phone' });
+  assert.equal(claimed.role, 'viewer');
+
+  // Viewer can read shoppingList and settings/preferences
+  assert.equal((await firestore.getDocFromServer(firestore.doc(otherDb, hostItem.path))).data().name, 'Apples');
+  assert.equal((await firestore.getDocFromServer(firestore.doc(otherDb, hostPrefs.path))).data().region, 'IN');
+
+  // Viewer cannot write shoppingList, syncReceipts, history, settings/preferences, or promote self
+  await assert.rejects(
+    firestore.setDoc(firestore.doc(otherDb, 'users', owner, 'shoppingList', 'blocked-item'), { id: 'blocked-item', name: 'Milk', quantity: 1, updatedAt: firestore.serverTimestamp() }),
+    { code: 'permission-denied' }
+  );
+  await assert.rejects(
+    firestore.setDoc(firestore.doc(otherDb, 'users', owner, 'syncReceipts', crypto.randomUUID()), { version: 1, committedAt: firestore.serverTimestamp() }),
+    { code: 'permission-denied' }
+  );
+  await assert.rejects(
+    firestore.setDoc(firestore.doc(otherDb, 'users', owner, 'settings', 'preferences'), { region: 'US', currency: 'USD', updatedAt: firestore.serverTimestamp() }),
+    { code: 'permission-denied' }
+  );
+  await assert.rejects(
+    firestore.updateDoc(firestore.doc(otherDb, 'users', owner, 'members', guestUid), { role: 'editor' }),
+    { code: 'permission-denied' }
+  );
+
+  // Signed-out user cannot read preferences
+  await assert.rejects(
+    firestore.getDocFromServer(firestore.doc(signedOutDb, hostPrefs.path)),
+    { code: 'permission-denied' }
+  );
+
+  // Owner promotes viewer -> editor; guest can now write list & preferences
+  await hostPairing.updateMemberRole({ db, authUid: owner, memberUid: guestUid, role: 'editor' });
+  await firestore.setDoc(firestore.doc(otherDb, 'users', owner, 'shoppingList', 'editor-item'), { id: 'editor-item', name: 'Milk', quantity: 1, updatedAt: firestore.serverTimestamp() });
+  assert.equal((await firestore.getDocFromServer(firestore.doc(db, 'users', owner, 'shoppingList', 'editor-item'))).data().name, 'Milk');
+
+  await firestore.setDoc(firestore.doc(otherDb, 'users', owner, 'settings', 'preferences'), {
+    region: 'GB',
+    currency: 'GBP',
+    budgetCap: null,
+    updatedAt: firestore.serverTimestamp(),
+    updatedBy: guestUid
+  });
+  assert.equal((await firestore.getDocFromServer(hostPrefs)).data().region, 'GB');
+
+  // Revoke guest and verify access is removed
+  await hostPairing.revokeMember({ db, authUid: owner, memberUid: guestUid });
+  await assert.rejects(firestore.getDocFromServer(firestore.doc(otherDb, hostPrefs.path)), { code: 'permission-denied' });
+});

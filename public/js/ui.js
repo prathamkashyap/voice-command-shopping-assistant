@@ -52,6 +52,11 @@ export class UI {
     if (!this.budgetCapInputEl) return;
     this.syncBudgetCapInput();
     this.budgetCapInputEl.addEventListener('input', () => {
+      if (this.app?.syncManager?.isReadOnly?.()) {
+        this.showToast(translate('readOnlyViewerNote', this.currentLanguage), 'warning');
+        this.syncBudgetCapInput({ force: true });
+        return;
+      }
       const val = this.budgetCapInputEl.value.trim();
       const engine = this.app?.recommendationEngine;
       if (!val) {
@@ -80,11 +85,16 @@ export class UI {
       });
       this.renderWeeklyPlan();
       this.renderBudgetInsights();
+      clearTimeout(this._prefsSyncTimer);
+      this._prefsSyncTimer = setTimeout(() => {
+        this.app?.syncPreferencesToCloud?.();
+      }, 400);
     });
   }
 
   syncBudgetCapInput({ force = false } = {}) {
     if (!this.budgetCapInputEl) return;
+    this.budgetCapInputEl.disabled = Boolean(this.app?.syncManager?.isReadOnly?.());
     if (!force && document.activeElement === this.budgetCapInputEl) return;
     const engine = this.app?.recommendationEngine;
     const cap = engine?.getBudgetCap?.();
@@ -398,6 +408,10 @@ export class UI {
 
     // Delete item with undo
     div.querySelector('.icon-btn.delete').addEventListener('click', () => {
+      if (this.app?.syncManager?.isReadOnly?.()) {
+        this.showToast(translate('readOnlyViewerNote', this.currentLanguage), 'warning');
+        return;
+      }
       const deletedItem = { ...item };
       this.app.shoppingList.remove(item.id);
       this.renderShoppingList();
@@ -547,6 +561,10 @@ export class UI {
       `;
 
       div.querySelector('.suggestion-action-btn')?.addEventListener('click', () => {
+        if (this.app?.syncManager?.isReadOnly?.()) {
+          this.showToast(translate('readOnlyViewerNote', this.currentLanguage), 'warning');
+          return;
+        }
         if (isSwap) {
           this.app.applyBudgetSwap?.(suggestion.metadata.swap);
           return;
@@ -612,6 +630,10 @@ export class UI {
 
       div.querySelector('.product-price').textContent = this.formatCatalogPrice(product);
       div.querySelector('button').addEventListener('click', () => {
+        if (this.app?.syncManager?.isReadOnly?.()) {
+          this.showToast(translate('readOnlyViewerNote', this.currentLanguage), 'warning');
+          return;
+        }
         const newItem = {
           id: crypto.randomUUID(),
           name: product.name,
@@ -1270,9 +1292,14 @@ export class UI {
     const shouldOpen = typeof isOpen === 'boolean' ? isOpen : !modal.classList.contains('open');
     if (shouldOpen) {
       const statusEl = document.getElementById('pairModeStatus');
+      const roleBadge = document.getElementById('pairRoleBadge');
+      const roleSelect = document.getElementById('pairRoleSelect');
+      const generateBtn = document.getElementById('generatePairCodeBtn');
       const unpairSection = document.getElementById('unpairSection');
-      const syncEnabled = this.app.syncManager?.isEnabled?.();
-      const isPaired = this.app.syncManager?.isPaired?.();
+      const membersSection = document.getElementById('pairedMembersSection');
+      const syncEnabled = Boolean(this.app.syncManager?.isEnabled?.());
+      const isPaired = Boolean(this.app.syncManager?.isPaired?.());
+      const role = this.app.syncManager?.getRole?.() || 'owner';
       if (statusEl) {
         statusEl.textContent = !syncEnabled
           ? 'Device pairing requires online cloud sync (unavailable in local-only mode).'
@@ -1280,11 +1307,106 @@ export class UI {
             ? 'This device is currently synced to a shared shopping list.'
             : 'Sync this shopping list between phone and laptop using an 8-character code.';
       }
+      if (roleBadge) {
+        roleBadge.hidden = !syncEnabled;
+        roleBadge.dataset.role = role;
+        const roleKey = role === 'viewer' ? 'roleViewer' : role === 'editor' ? 'roleEditor' : 'roleOwner';
+        roleBadge.textContent = translate(roleKey, this.currentLanguage);
+      }
+      if (roleSelect) {
+        roleSelect.disabled = isPaired || !syncEnabled;
+      }
+      if (generateBtn) {
+        generateBtn.disabled = isPaired || !syncEnabled;
+      }
       if (unpairSection) {
         unpairSection.hidden = !isPaired;
       }
+      if (membersSection) {
+        const showMembers = syncEnabled && role === 'owner' && !isPaired;
+        membersSection.hidden = !showMembers;
+        if (showMembers) {
+          this.renderPairedMembers();
+        }
+      }
     }
     this._setModalVisibility(modal, shouldOpen, '#generatePairCodeBtn');
+  }
+
+  async renderPairedMembers() {
+    const listEl = document.getElementById('pairedMembersList');
+    if (!listEl || !this.app.syncManager?.listPairedMembers) return;
+    listEl.innerHTML = '';
+    let members = [];
+    try {
+      members = await this.app.syncManager.listPairedMembers();
+    } catch {
+      members = [];
+    }
+    if (!members.length) {
+      const empty = document.createElement('p');
+      empty.className = 'no-results';
+      empty.textContent = translate('noConnectedDevices', this.currentLanguage);
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const member of members) {
+      const row = document.createElement('div');
+      row.className = 'paired-member-row';
+      row.dataset.memberUid = member.uid;
+
+      const info = document.createElement('div');
+      info.className = 'paired-member-info';
+      const label = document.createElement('strong');
+      label.textContent = member.deviceLabel || `Device ${member.uid.slice(0, 8)}`;
+      const meta = document.createElement('span');
+      const roleKey = member.role === 'viewer' ? 'roleViewer' : 'roleEditor';
+      meta.textContent = translate(roleKey, this.currentLanguage);
+      info.append(label, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'paired-member-actions';
+
+      const select = document.createElement('select');
+      select.className = 'pair-role-select';
+      select.setAttribute('aria-label', `Role for ${label.textContent}`);
+      const optEditor = document.createElement('option');
+      optEditor.value = 'editor';
+      optEditor.textContent = translate('roleEditor', this.currentLanguage);
+      const optViewer = document.createElement('option');
+      optViewer.value = 'viewer';
+      optViewer.textContent = translate('roleViewer', this.currentLanguage);
+      select.append(optEditor, optViewer);
+      select.value = member.role === 'viewer' ? 'viewer' : 'editor';
+      select.addEventListener('change', async () => {
+        const ok = await this.app.syncManager.updateMemberRole(member.uid, select.value);
+        if (ok) {
+          const updatedKey = select.value === 'viewer' ? 'roleViewer' : 'roleEditor';
+          meta.textContent = translate(updatedKey, this.currentLanguage);
+          this.showToast(`Updated device role to ${select.value}`, 'success');
+        } else {
+          this.showToast('Could not update device role', 'error');
+        }
+      });
+
+      const revokeBtn = document.createElement('button');
+      revokeBtn.type = 'button';
+      revokeBtn.className = 'btn btn-ghost btn-sm';
+      revokeBtn.textContent = translate('revokeAccessBtn', this.currentLanguage);
+      revokeBtn.addEventListener('click', async () => {
+        const ok = await this.app.syncManager.revokeMember(member.uid);
+        if (ok) {
+          this.showToast('Revoked device access', 'info');
+          await this.renderPairedMembers();
+        } else {
+          this.showToast('Could not revoke device access', 'error');
+        }
+      });
+
+      actions.append(select, revokeBtn);
+      row.append(info, actions);
+      listEl.appendChild(row);
+    }
   }
 
   setPairingCodeState({ code = '', expiresAt = null } = {}) {
@@ -1350,6 +1472,7 @@ export class UI {
     if (!syncStatusEl) return;
 
     const pendingCount = this.app.syncManager?.getPendingOperationCount?.() || 0;
+    const isReadOnly = Boolean(this.app.syncManager?.isReadOnly?.());
     syncStatusEl.dataset.status = status;
     if (syncLabel) {
       const labels = {
@@ -1363,7 +1486,8 @@ export class UI {
         'storage-error': 'Storage error',
         error: 'Sync Error'
       };
-      syncLabel.textContent = labels[status] || 'Unknown';
+      const baseText = labels[status] || 'Unknown';
+      syncLabel.textContent = isReadOnly ? `${baseText} • Read-only` : baseText;
     }
     const descriptions = {
       'local-only': 'Shopping list is stored on this device',
@@ -1468,7 +1592,7 @@ export class UI {
     }
   }
 
-  setRegion(regionCode) {
+  setRegion(regionCode, { syncRemote = true } = {}) {
     const regionCfg = getRegionConfig(regionCode);
     this.currentRegion = saveStoredRegion(regionCfg.code);
     this.app?.productCatalog?.setRegion?.(this.currentRegion);
@@ -1490,11 +1614,14 @@ export class UI {
     this.updateFxBadge();
     this.syncBudgetCapInput({ force: true });
     this.render();
+    if (syncRemote) {
+      this.app?.syncPreferencesToCloud?.();
+    }
   }
 
-  resetCurrencyToRegion() {
+  resetCurrencyToRegion({ syncRemote = true } = {}) {
     const regionCfg = getRegionConfig(this.currentRegion);
-    this.setCurrency(regionCfg.currency);
+    this.setCurrency(regionCfg.currency, { syncRemote });
   }
 
   updateCurrencyResetButton() {
@@ -1504,7 +1631,7 @@ export class UI {
     resetBtn.hidden = this.currentCurrency === regionCfg.currency;
   }
 
-  setCurrency(currencyCode) {
+  setCurrency(currencyCode, { syncRemote = true } = {}) {
     this.currentCurrency = CURRENCIES[currencyCode] ? currencyCode : 'USD';
     try {
       localStorage.setItem('voice_shopping_currency', this.currentCurrency);
@@ -1519,6 +1646,9 @@ export class UI {
     this.updateFxBadge();
     this.syncBudgetCapInput({ force: true });
     this.render();
+    if (syncRemote) {
+      this.app?.syncPreferencesToCloud?.();
+    }
   }
 
   syncBudgetOriginNote() {
@@ -1719,6 +1849,10 @@ export class UI {
         });
       } else {
         card.querySelector('.catalog-add-btn')?.addEventListener('click', () => {
+          if (this.app?.syncManager?.isReadOnly?.()) {
+            this.showToast(translate('readOnlyViewerNote', this.currentLanguage), 'warning');
+            return;
+          }
           const newItem = {
             id: crypto.randomUUID(),
             name: product.name,
@@ -2398,6 +2532,10 @@ export class UI {
       delBtn.title = 'Remove';
       delBtn.innerHTML = icon('trash', 'ui-icon--sm');
       delBtn.addEventListener('click', () => {
+        if (this.app?.syncManager?.isReadOnly?.()) {
+          this.showToast(translate('readOnlyViewerNote', this.currentLanguage), 'warning');
+          return;
+        }
         const deletedItem = { ...item };
         this.app.shoppingList.remove(item.id);
         this.renderShoppingList();
