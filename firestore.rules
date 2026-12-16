@@ -1,27 +1,67 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isMember(userId) {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid));
+    }
+
     function isOwnerOrMember(userId) {
-      return request.auth != null && (
-        request.auth.uid == userId ||
-        exists(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid))
+      return isOwner(userId) || isMember(userId);
+    }
+
+    function isOwnerOrEditor(userId) {
+      return isOwner(userId) || (
+        isMember(userId) && (
+          !('role' in get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(userId)/members/$(request.auth.uid)).data.role == 'editor'
+        )
       );
     }
 
     // Shopping list item documents live at users/{uid}/shoppingList/{itemId}.
-    // Paired devices listed in users/{uid}/members/{memberUid} share access.
+    // Paired devices listed in users/{uid}/members/{memberUid} share read access;
+    // only the owner and 'editor' members may write.
     match /users/{userId}/shoppingList/{itemId} {
-      allow read, write: if isOwnerOrMember(userId);
+      allow read: if isOwnerOrMember(userId);
+      allow write: if isOwnerOrEditor(userId);
     }
 
     // Keep receipts immutable so a completed operation stays safe to replay.
     match /users/{userId}/syncReceipts/{operationId} {
       allow read: if isOwnerOrMember(userId);
-      allow create: if isOwnerOrMember(userId)
+      allow create: if isOwnerOrEditor(userId)
         && request.resource.data.keys().hasOnly(['version', 'committedAt'])
         && request.resource.data.version is int
         && request.resource.data.version == 1
         && request.resource.data.committedAt == request.time;
+    }
+
+    // Shared region, currency, and Budget v2 preferences.
+    match /users/{userId}/settings/{settingId} {
+      allow read: if isOwnerOrMember(userId);
+      allow create, update: if isOwnerOrEditor(userId)
+        && settingId == 'preferences'
+        && request.resource.data.keys().hasOnly(['region', 'currency', 'budgetCap', 'updatedAt', 'updatedBy'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.region in ['US', 'IN', 'GB', 'FR', 'DE', 'JP']
+        && request.resource.data.currency in ['USD', 'INR', 'EUR', 'GBP', 'JPY']
+        && (!('updatedBy' in request.resource.data) || request.resource.data.updatedBy == request.auth.uid)
+        && (
+          !('budgetCap' in request.resource.data) ||
+          request.resource.data.budgetCap == null ||
+          (
+            request.resource.data.budgetCap is map
+            && request.resource.data.budgetCap.amount is number
+            && request.resource.data.budgetCap.amount > 0
+            && request.resource.data.budgetCap.currency in ['USD', 'INR', 'EUR', 'GBP', 'JPY']
+          )
+        );
+      allow delete: if isOwnerOrEditor(userId);
     }
 
     // Pairing membership records created via a valid, unexpired 8-char pairing code.
@@ -29,18 +69,30 @@ service cloud.firestore {
       allow read: if request.auth != null && (request.auth.uid == userId || request.auth.uid == memberUid);
       allow create: if request.auth != null && request.auth.uid == memberUid
         && userId != memberUid
-        && request.resource.data.keys().hasOnly(['code', 'joinedAt'])
+        && request.resource.data.keys().hasOnly(['code', 'joinedAt', 'role', 'deviceLabel'])
         && request.resource.data.code is string
         && request.resource.data.code.matches('^[2-9A-HJ-NP-Z]{8}$')
         && request.resource.data.joinedAt == request.time
+        && (!('role' in request.resource.data) || request.resource.data.role in ['editor', 'viewer'])
+        && (!('deviceLabel' in request.resource.data) || (request.resource.data.deviceLabel is string && request.resource.data.deviceLabel.size() <= 60))
         && exists(/databases/$(database)/documents/pairings/$(request.resource.data.code))
         && get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.ownerId == userId
         && get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.expiresAt > request.time.toMillis()
         && (
+          !('role' in get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data) ||
+          (
+            'role' in request.resource.data &&
+            request.resource.data.role == get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.role
+          )
+        )
+        && (
           get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.claimedBy == null ||
           get(/databases/$(database)/documents/pairings/$(request.resource.data.code)).data.claimedBy == request.auth.uid
         );
-      allow update: if false;
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'updatedAt'])
+        && request.resource.data.role in ['editor', 'viewer']
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt == request.time);
       allow delete: if request.auth != null && (request.auth.uid == userId || request.auth.uid == memberUid);
     }
 
@@ -50,9 +102,10 @@ service cloud.firestore {
       allow list: if false;
       allow create: if request.auth != null
         && code.matches('^[2-9A-HJ-NP-Z]{8}$')
-        && request.resource.data.keys().hasOnly(['ownerId', 'expiresAt', 'claimedBy', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['ownerId', 'expiresAt', 'claimedBy', 'createdAt', 'role'])
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.claimedBy == null
+        && (!('role' in request.resource.data) || request.resource.data.role in ['editor', 'viewer'])
         && request.resource.data.expiresAt is int
         && request.resource.data.expiresAt > request.time.toMillis()
         && request.resource.data.expiresAt <= request.time.toMillis() + 600000
@@ -71,10 +124,10 @@ service cloud.firestore {
         );
     }
 
-    // Owner and paired members can access their shared purchase history.
+    // Owner and paired members can read shared purchase history; only owner/editor can write.
     match /users/{userId}/history/{historyId} {
       allow read: if isOwnerOrMember(userId);
-      allow create, update: if isOwnerOrMember(userId)
+      allow create, update: if isOwnerOrEditor(userId)
         && request.resource.data.keys().hasOnly([
           'id', 'itemId', 'productId', 'name', 'category',
           'quantity', 'unit', 'unitPrice', 'estimatedTotal',
@@ -100,7 +153,7 @@ service cloud.firestore {
             && request.resource.data.timestamp > 0
           )
         );
-      allow delete: if isOwnerOrMember(userId);
+      allow delete: if isOwnerOrEditor(userId);
     }
   }
 }

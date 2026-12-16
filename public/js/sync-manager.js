@@ -1,7 +1,8 @@
 import { SyncOutbox } from './sync-outbox.js';
-import { PairingManager, readPairedOwner, savePairedOwner } from './pairing-manager.js';
+import { PairingManager, normalizePairingRole, readPairedOwner, savePairedOwner } from './pairing-manager.js';
 
 const SYNC_STATE_KEY = 'voice_shopping_sync';
+const PENDING_PREFS_PREFIX = 'voice_shopping_pending_prefs_';
 const MAX_BATCH_SIZE = 400;
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 const RETRYABLE_WRITE_ERRORS = new Set(['aborted', 'deadline-exceeded', 'unavailable']);
@@ -91,6 +92,12 @@ export class SyncManager {
     this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
     this.syncStatusCallbacks = [];
     this.syncStatus = this.isOnline ? 'local-only' : 'offline';
+    this.role = 'owner';
+    this.roleChangeCallbacks = [];
+    this.preferencesChangeCallbacks = [];
+    this.revokedCallbacks = [];
+    this.confirmedRemotePreferences = null;
+    this.lastAppliedPreferencesUpdatedAt = 0;
     
     // Offline queue
     this.offlineQueue = [];
@@ -188,6 +195,7 @@ export class SyncManager {
           clearTimeout(timer);
           this.authUid = user.uid;
           this.userId = readPairedOwner(user.uid) || user.uid;
+          this._setRole(this.userId === this.authUid ? 'owner' : 'editor');
           resolve(user);
         } else if (!signingIn) {
           signingIn = true;
@@ -207,9 +215,12 @@ export class SyncManager {
     this.enabled = false;
     this.authUid = null;
     this.userId = null;
+    this.role = 'owner';
     this.listenerFailed = false;
     this.outboxFailed = false;
     this.remoteConfirmed = false;
+    this.confirmedRemotePreferences = null;
+    this.lastAppliedPreferencesUpdatedAt = 0;
     this.remoteItemIds.clear();
     this.confirmedRemoteItems.clear();
     this.confirmedRemoteHistory.clear();
@@ -228,27 +239,88 @@ export class SyncManager {
     return this.authUid;
   }
 
+  getRole() {
+    return this.role;
+  }
+
+  isReadOnly() {
+    return this.enabled && this.role === 'viewer';
+  }
+
+  onRoleChange(callback) {
+    this.roleChangeCallbacks.push(callback);
+    callback(this.role);
+    return () => {
+      const idx = this.roleChangeCallbacks.indexOf(callback);
+      if (idx > -1) this.roleChangeCallbacks.splice(idx, 1);
+    };
+  }
+
+  _setRole(nextRole) {
+    const normalized = nextRole === 'owner' ? 'owner' : normalizePairingRole(nextRole);
+    if (this.role === normalized) return;
+    this.role = normalized;
+    this.roleChangeCallbacks.forEach(cb => cb(this.role));
+  }
+
+  onPreferencesChange(callback) {
+    this.preferencesChangeCallbacks.push(callback);
+    return () => {
+      const idx = this.preferencesChangeCallbacks.indexOf(callback);
+      if (idx > -1) this.preferencesChangeCallbacks.splice(idx, 1);
+    };
+  }
+
+  onRevoked(callback) {
+    this.revokedCallbacks.push(callback);
+    return () => {
+      const idx = this.revokedCallbacks.indexOf(callback);
+      if (idx > -1) this.revokedCallbacks.splice(idx, 1);
+    };
+  }
+
   isPaired() {
     return Boolean(this.authUid && this.userId && this.userId !== this.authUid);
   }
 
-  async createPairingCode() {
-    return this.pairingManager.createCode({ db: this.db, authUid: this.authUid });
+  async createPairingCode(role = 'editor') {
+    return this.pairingManager.createCode({ db: this.db, authUid: this.authUid, role });
   }
 
   async cancelPairingCode() {
     return this.pairingManager.cancelCode({ db: this.db });
   }
 
-  async joinWithPairingCode(code) {
+  async joinWithPairingCode(code, deviceLabel = null) {
     const result = await this.pairingManager.claimCode({
       db: this.db,
       authUid: this.authUid,
       code,
+      deviceLabel,
     });
     savePairedOwner(this.authUid, result.ownerId);
     await this.init(this.shoppingList, this.recommendationEngine);
+    if (result.role) this._setRole(result.role);
     return result;
+  }
+
+  async listPairedMembers() {
+    if (!this.enabled || !this.db || !this.authUid || this.isPaired()) return [];
+    return this.pairingManager.listMembers({ db: this.db, authUid: this.authUid });
+  }
+
+  async updateMemberRole(memberUid, role) {
+    if (!this.enabled || !this.db || !this.authUid || this.isPaired()) {
+      throw new Error('Only the list owner can update member roles.');
+    }
+    return this.pairingManager.updateMemberRole({ db: this.db, authUid: this.authUid, memberUid, role });
+  }
+
+  async revokeMember(memberUid) {
+    if (!this.enabled || !this.db || !this.authUid || this.isPaired()) {
+      throw new Error('Only the list owner can revoke member access.');
+    }
+    return this.pairingManager.revokeMember({ db: this.db, authUid: this.authUid, memberUid });
   }
 
   async unpairDevice() {
@@ -267,7 +339,7 @@ export class SyncManager {
   }
 
   async syncItems(items = [], deletedItemIds = [], undoChanged = false) {
-    if (!this.enabled || !this.userId) return false;
+    if (!this.enabled || !this.userId || this.isReadOnly()) return false;
     if (!items.length && !deletedItemIds.length) return true;
 
     const userId = this.userId;
@@ -316,7 +388,7 @@ export class SyncManager {
   }
 
   async syncHistory(historyEvents = [], deletedHistoryIds = []) {
-    if (!this.enabled || !this.userId) return false;
+    if (!this.enabled || !this.userId || this.isReadOnly()) return false;
     if (!historyEvents.length && !deletedHistoryIds.length) return true;
 
     const userId = this.userId;
@@ -613,7 +685,14 @@ export class SyncManager {
       return this.listener.ready;
     }
     this.stopRealtimeListener();
-    const listener = { uid: this.userId, db: this.db, unsubscribe: null, unsubscribeHistory: null };
+    const listener = {
+      uid: this.userId,
+      db: this.db,
+      unsubscribe: null,
+      unsubscribeHistory: null,
+      unsubscribePreferences: null,
+      unsubscribeMember: null,
+    };
     this.listener = listener;
     listener.ready = this.attachRealtimeListener(listener);
     return listener.ready;
@@ -630,14 +709,14 @@ export class SyncManager {
       this._notifySyncStatus('error');
     };
     try {
-      const { collection, onSnapshot } = await this.loadFirestore();
+      const { collection, doc, onSnapshot } = await this.loadFirestore();
       if (!current()) return false;
       const itemsRef = collection(listener.db, 'users', listener.uid, 'shoppingList');
       const unsubscribe = onSnapshot(itemsRef, { includeMetadataChanges: true }, snapshot => {
         if (!current()) return;
         const remoteItems = [];
-        snapshot.forEach(doc => {
-          remoteItems.push(remoteItem(doc));
+        snapshot.forEach(docSnap => {
+          remoteItems.push(remoteItem(docSnap));
         });
         this.remoteConfirmed = !snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites;
         if (this.remoteConfirmed) {
@@ -663,8 +742,8 @@ export class SyncManager {
         const unsubscribeHistory = onSnapshot(historyRef, { includeMetadataChanges: true }, snapshot => {
           if (!current()) return;
           const remoteHistory = [];
-          snapshot.forEach(doc => {
-            remoteHistory.push(remoteItem(doc));
+          snapshot.forEach(docSnap => {
+            remoteHistory.push(remoteItem(docSnap));
           });
           const confirmed = !snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites;
           if (confirmed) {
@@ -677,6 +756,64 @@ export class SyncManager {
           return false;
         }
         listener.unsubscribeHistory = unsubscribeHistory;
+      }
+
+      if (typeof doc === 'function') {
+        const prefsRef = doc(listener.db, 'users', listener.uid, 'settings', 'preferences');
+        const unsubscribePreferences = onSnapshot(prefsRef, { includeMetadataChanges: true }, snapshot => {
+          if (!current()) return;
+          if (!snapshot.exists()) return;
+          const data = snapshot.data() || {};
+          const millis = getTimestampMillis(data.updatedAt) || Date.now();
+          const confirmed = !snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites;
+          const prefs = {
+            region: data.region || null,
+            currency: data.currency || null,
+            budgetCap: Object.hasOwn(data, 'budgetCap') ? data.budgetCap : undefined,
+            updatedAt: millis,
+            updatedBy: data.updatedBy || null,
+          };
+          if (confirmed) {
+            this.confirmedRemotePreferences = prefs;
+          }
+          this.handleRemotePreferences(prefs, confirmed);
+        }, error => {
+          if (!current()) return;
+          console.warn('Preferences listener error:', error.message);
+        });
+        if (!current()) {
+          unsubscribePreferences();
+          return false;
+        }
+        listener.unsubscribePreferences = unsubscribePreferences;
+
+        if (this.authUid && listener.uid !== this.authUid) {
+          const memberRef = doc(listener.db, 'users', listener.uid, 'members', this.authUid);
+          const unsubscribeMember = onSnapshot(memberRef, { includeMetadataChanges: true }, snapshot => {
+            if (!current()) return;
+            const confirmed = !snapshot.metadata?.fromCache && !snapshot.metadata?.hasPendingWrites;
+            if (!snapshot.exists()) {
+              if (confirmed) {
+                void this.handleMembershipRevoked();
+              }
+              return;
+            }
+            const data = snapshot.data() || {};
+            this._setRole(data.role);
+          }, error => {
+            if (!current()) return;
+            if (error?.code === 'permission-denied') {
+              void this.handleMembershipRevoked();
+            } else {
+              console.warn('Membership listener error:', error.message);
+            }
+          });
+          if (!current()) {
+            unsubscribeMember();
+            return false;
+          }
+          listener.unsubscribeMember = unsubscribeMember;
+        }
       }
 
       this.listenerFailed = false;
@@ -693,6 +830,96 @@ export class SyncManager {
     this.remoteConfirmed = false;
     listener?.unsubscribe?.();
     listener?.unsubscribeHistory?.();
+    listener?.unsubscribePreferences?.();
+    listener?.unsubscribeMember?.();
+  }
+
+  _getPendingPrefsKey(userId = this.userId) {
+    return `${PENDING_PREFS_PREFIX}${userId}`;
+  }
+
+  _readPendingPreferences(userId = this.userId) {
+    if (!userId) return null;
+    try {
+      const raw = localStorage.getItem(this._getPendingPrefsKey(userId));
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _savePendingPreferences(userId, prefs) {
+    if (!userId) return;
+    try {
+      if (!prefs) {
+        localStorage.removeItem(this._getPendingPrefsKey(userId));
+      } else {
+        localStorage.setItem(this._getPendingPrefsKey(userId), JSON.stringify(prefs));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  async syncPreferences({ region, currency, budgetCap = null, updatedAt = Date.now() } = {}) {
+    if (!this.enabled || !this.userId || this.isReadOnly()) return false;
+    const payload = {
+      region: String(region || 'US').toUpperCase(),
+      currency: String(currency || 'USD').toUpperCase(),
+      budgetCap: budgetCap ? structuredClone(budgetCap) : null,
+      clientUpdatedAt: updatedAt,
+    };
+    this._savePendingPreferences(this.userId, payload);
+    if (!this.isOnline || !this.db) return true;
+    return this.flushPendingPreferences();
+  }
+
+  async flushPendingPreferences() {
+    if (!this.enabled || !this.userId || !this.db || !this.isOnline || this.isReadOnly()) return false;
+    const userId = this.userId;
+    const session = this.session;
+    const pending = this._readPendingPreferences(userId);
+    if (!pending) return true;
+
+    try {
+      const { doc, setDoc, serverTimestamp } = await this.loadFirestore();
+      if (!this.enabled || this.session !== session || this.userId !== userId) return false;
+      const prefsRef = doc(this.db, 'users', userId, 'settings', 'preferences');
+      const firestorePrefs = {
+        region: pending.region,
+        currency: pending.currency,
+        budgetCap: pending.budgetCap ?? null,
+        updatedAt: serverTimestamp(),
+      };
+      if (this.authUid) firestorePrefs.updatedBy = this.authUid;
+      await setDoc(prefsRef, firestorePrefs);
+      if (this.enabled && this.session === session && this.userId === userId) {
+        const currentPending = this._readPendingPreferences(userId);
+        if (currentPending?.clientUpdatedAt === pending.clientUpdatedAt) {
+          this._savePendingPreferences(userId, null);
+        }
+      }
+      return true;
+    } catch (error) {
+      console.warn('Preferences sync failed:', error.message);
+      return false;
+    }
+  }
+
+  handleRemotePreferences(prefs, confirmed = false) {
+    if (!this.enabled || !prefs) return;
+    if (this._readPendingPreferences(this.userId)) return;
+    if (prefs.updatedAt && prefs.updatedAt < this.lastAppliedPreferencesUpdatedAt) return;
+    this.lastAppliedPreferencesUpdatedAt = prefs.updatedAt || Date.now();
+    this.preferencesChangeCallbacks.forEach(cb => cb(prefs, confirmed));
+  }
+
+  async handleMembershipRevoked() {
+    const authUid = this.authUid;
+    if (!authUid || !this.isPaired()) return;
+    savePairedOwner(authUid, null);
+    this.revokedCallbacks.forEach(cb => cb());
+    await this.init(this.shoppingList, this.recommendationEngine);
   }
 
   /**
@@ -801,6 +1028,7 @@ export class SyncManager {
 
   async flushOfflineQueue() {
     if (!this.enabled || !this.userId || !this.isOnline) return false;
+    void this.flushPendingPreferences();
     if (this.flushPromise) {
       this.retryAfterFlush = true;
       return this.flushPromise;

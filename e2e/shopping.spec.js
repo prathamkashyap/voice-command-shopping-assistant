@@ -182,3 +182,21 @@ test('notification center and weekly offers match basket items and persist read/
   await expect(page.locator('#weeklyOffersBanner')).toContainText('Weekly Offers');
   await expect(page.locator('.catalog-match-badge--on_list').first()).toBeVisible();
 });
+
+test('pairing modal displays role badge, editor/viewer selector, and closes cleanly', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('voice_shopping_tts', 'false'));
+  await page.goto('/');
+
+  await page.locator('#pairDeviceBtn').click();
+  await expect(page.locator('#pairModal')).toHaveClass(/open/);
+  await expect(page.locator('#pairRoleBadge')).toContainText('Owner');
+
+  const roleSelect = page.locator('#pairRoleSelect');
+  await expect(roleSelect).toBeVisible();
+  await expect(roleSelect.locator('option')).toHaveCount(2);
+  await expect(roleSelect.locator('option[value="editor"]')).toHaveCount(1);
+  await expect(roleSelect.locator('option[value="viewer"]')).toHaveCount(1);
+
+  await page.locator('#closePairModal').click();
+  await expect(page.locator('#pairModal')).not.toHaveClass(/open/);
+});

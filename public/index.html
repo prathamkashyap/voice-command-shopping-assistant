@@ -666,9 +666,19 @@
           <button class="icon-btn" id="closePairModal" aria-label="Close modal"><svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
         </div>
         <div class="modal-body">
-          <p class="page-subtitle" id="pairModeStatus">Sync this shopping list between phone and laptop using an 8-character code.</p>
+          <div class="pair-status-row">
+            <p class="page-subtitle" id="pairModeStatus">Sync this shopping list between phone and laptop using an 8-character code.</p>
+            <span class="pair-role-badge" id="pairRoleBadge" hidden>Owner</span>
+          </div>
           <div class="pair-section">
             <h4>Share this list</h4>
+            <div class="pair-role-row">
+              <label for="pairRoleSelect" class="pair-role-label" data-i18n="pairRoleLabel">Access role</label>
+              <select id="pairRoleSelect" class="pair-role-select" aria-label="Pairing access role">
+                <option value="editor">Editor (can edit)</option>
+                <option value="viewer">Viewer (read-only)</option>
+              </select>
+            </div>
             <div class="pair-code-row">
               <span id="pairCodeDisplay" class="pair-code-display">---- ----</span>
               <button type="button" id="generatePairCodeBtn" class="btn btn-primary btn-sm">Generate Code</button>
@@ -682,6 +692,10 @@
               <input type="text" id="pairCodeInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="Enter 8-char code (e.g. ABCD-EFGH)" aria-label="8-character pairing code">
               <button type="button" id="claimPairCodeBtn" class="btn btn-primary btn-sm">Join List</button>
             </div>
+          </div>
+          <div class="pair-section" id="pairedMembersSection" hidden>
+            <h4 data-i18n="connectedDevicesTitle">Connected devices</h4>
+            <div class="paired-members-list" id="pairedMembersList"></div>
           </div>
           <div class="pair-section" id="unpairSection" hidden>
             <button type="button" id="unpairDeviceBtn" class="btn btn-ghost btn-sm">Leave Shared List</button>

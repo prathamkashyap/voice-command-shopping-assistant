@@ -6,6 +6,12 @@ const CLAIM_COOLDOWN_MS = 60 * 1000;
 export const PAIRING_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 export const PAIRING_CODE_LENGTH = 8;
 export const PAIRING_CODE_PATTERN = /^[2-9A-HJ-NP-Z]{8}$/;
+export const PAIRING_ROLES = ['editor', 'viewer'];
+export const DEFAULT_PAIRING_ROLE = 'editor';
+
+export function normalizePairingRole(role) {
+  return role === 'viewer' ? 'viewer' : 'editor';
+}
 
 export function normalizePairingCode(code) {
   return String(code || '').trim().toUpperCase().replace(/[\s-]+/g, '');
@@ -91,10 +97,11 @@ export class PairingManager {
     this.failedClaimTimestamps.push(this.now());
   }
 
-  async createCode({ db, authUid }) {
+  async createCode({ db, authUid, role = DEFAULT_PAIRING_ROLE } = {}) {
     if (!db || !authUid) {
       throw new Error('Cloud sync must be connected to generate a pairing code.');
     }
+    const normalizedRole = normalizePairingRole(role);
     const { doc, deleteDoc, runTransaction, serverTimestamp } = await this.loadFirestore();
 
     if (this.activeCode) {
@@ -129,6 +136,7 @@ export class PairingManager {
           ownerId: authUid,
           expiresAt,
           claimedBy: null,
+          role: normalizedRole,
           createdAt: serverTimestamp(),
         });
         return true;
@@ -137,7 +145,7 @@ export class PairingManager {
       if (created) {
         this.activeCode = code;
         this.activeExpiresAt = expiresAt;
-        return { code, expiresAt };
+        return { code, expiresAt, role: normalizedRole };
       }
     }
 
@@ -157,7 +165,7 @@ export class PairingManager {
     }
   }
 
-  async claimCode({ db, authUid, code }) {
+  async claimCode({ db, authUid, code, deviceLabel = null } = {}) {
     if (!db || !authUid) {
       throw new Error('Cloud sync must be connected to pair devices.');
     }
@@ -193,13 +201,21 @@ export class PairingManager {
           throw new Error('Cannot pair a device with itself.');
         }
 
-        transaction.update(pairingRef, { claimedBy: authUid });
-        transaction.set(doc(db, 'users', data.ownerId, 'members', authUid), {
+        const role = normalizePairingRole(data.role);
+        const memberRecord = {
           code: cleanCode,
+          role,
           joinedAt: serverTimestamp(),
-        });
+        };
+        const cleanLabel = typeof deviceLabel === 'string' ? deviceLabel.trim().slice(0, 60) : '';
+        if (cleanLabel) {
+          memberRecord.deviceLabel = cleanLabel;
+        }
 
-        return { ownerId: data.ownerId, code: cleanCode };
+        transaction.update(pairingRef, { claimedBy: authUid });
+        transaction.set(doc(db, 'users', data.ownerId, 'members', authUid), memberRecord);
+
+        return { ownerId: data.ownerId, code: cleanCode, role };
       });
 
       try {
@@ -222,9 +238,29 @@ export class PairingManager {
     const snap = await getDocs(collection(db, 'users', authUid, 'members'));
     const members = [];
     snap.forEach((docSnap) => {
-      members.push({ uid: docSnap.id, ...docSnap.data() });
+      const data = docSnap.data() || {};
+      members.push({
+        uid: docSnap.id,
+        ...data,
+        role: normalizePairingRole(data.role),
+      });
     });
     return members;
+  }
+
+  async updateMemberRole({ db, authUid, memberUid, role }) {
+    if (!db || !authUid || !memberUid) {
+      throw new Error('Owner and member IDs are required to update role.');
+    }
+    if (!PAIRING_ROLES.includes(role)) {
+      throw new Error('Role must be editor or viewer.');
+    }
+    const { doc, updateDoc, serverTimestamp } = await this.loadFirestore();
+    await updateDoc(doc(db, 'users', authUid, 'members', memberUid), {
+      role,
+      updatedAt: serverTimestamp(),
+    });
+    return { memberUid, role };
   }
 
   async revokeMember({ db, authUid, memberUid }) {

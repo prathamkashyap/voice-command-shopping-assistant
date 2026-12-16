@@ -8,7 +8,13 @@ import { NotificationManager } from './notification-manager.js';
 import { UI } from './ui.js';
 import { syncManager } from './sync-manager.js';
 import { getRuntimeMode, initializeFirebase } from './firebase-bootstrap.js';
-import { formatMessage, refreshDailyExchangeRates } from './i18n.js';
+import { formatMessage, refreshDailyExchangeRates, translate } from './i18n.js';
+
+function guardReadOnly(app) {
+  if (!app?.syncManager?.isReadOnly?.()) return false;
+  app.ui?.showToast?.(translate('readOnlyViewerNote', app.ui?.currentLanguage), 'warning');
+  return true;
+}
 
 class App {
   constructor() {
@@ -128,11 +134,58 @@ class App {
         }
         previousSyncStatus = status;
       });
+
+      this.syncManager.onPreferencesChange((prefs) => this.applyRemotePreferences(prefs));
+      this.syncManager.onRoleChange(() => {
+        this.ui.setSyncStatus(this.syncManager.syncStatus);
+        this.ui.syncBudgetCapInput?.({ force: true });
+      });
+      this.syncManager.onRevoked(() => {
+        this.ui.showToast('Access to the shared list was revoked.', 'warning');
+        this.ui.render();
+      });
     } catch (error) {
       this.ui.setSyncStatus('local-only');
       this.errorTracker?.captureException(error, { source: 'initializeSync' });
       console.warn('Sync initialization failed:', error.message);
     }
+  }
+
+  async syncPreferencesToCloud() {
+    if (!this.syncManager?.isEnabled?.() || this.syncManager.isReadOnly?.()) return false;
+    return this.syncManager.syncPreferences({
+      region: this.ui.currentRegion,
+      currency: this.ui.currentCurrency,
+      budgetCap: this.recommendationEngine.getBudgetCap?.() ?? null
+    });
+  }
+
+  applyRemotePreferences(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    if (prefs.region && prefs.region !== this.ui.currentRegion) {
+      this.ui.setRegion(prefs.region, { syncRemote: false });
+    }
+    if (prefs.currency && prefs.currency !== this.ui.currentCurrency) {
+      this.ui.setCurrency(prefs.currency, { syncRemote: false });
+    }
+    if (Object.hasOwn(prefs, 'budgetCap')) {
+      if (prefs.budgetCap === null) {
+        this.recommendationEngine.clearBudgetCap?.();
+      } else if (prefs.budgetCap && typeof prefs.budgetCap === 'object') {
+        const capAmount = Number(prefs.budgetCap.amount ?? prefs.budgetCap.enteredAmount ?? prefs.budgetCap.capUsd);
+        const capCurrency = prefs.budgetCap.currency || prefs.budgetCap.enteredCurrency || this.ui.currentCurrency || 'USD';
+        const capRegion = prefs.budgetCap.region || this.ui.currentRegion;
+        if (Number.isFinite(capAmount) && capAmount > 0) {
+          this.recommendationEngine.setBudgetCap(capAmount, capCurrency, {
+            region: capRegion,
+            fxMeta: this.ui._fxMeta,
+            now: prefs.updatedAt || Date.now()
+          });
+        }
+      }
+      this.ui.syncBudgetCapInput?.({ force: true });
+    }
+    this.ui.render();
   }
 
   async registerServiceWorker() {
@@ -373,7 +426,8 @@ class App {
     });
     document.getElementById('generatePairCodeBtn')?.addEventListener('click', async () => {
       try {
-        const res = await this.syncManager.createPairingCode();
+        const role = document.getElementById('pairRoleSelect')?.value || 'editor';
+        const res = await this.syncManager.createPairingCode(role);
         this.ui.setPairingCodeState(res);
         this.ui.showToast(`Pairing code ${res.code} ready`, 'success');
       } catch (err) {
@@ -895,6 +949,7 @@ class App {
   }
 
   async executeIntent(intent) {
+    if (intent.action !== 'search' && guardReadOnly(this)) return;
     const speechPhrases = [];
 
     switch (intent.action) {
@@ -1016,6 +1071,10 @@ class App {
   }
 
   toggleItemCompleted(id) {
+    if (guardReadOnly(this)) {
+      this.ui.renderShoppingList();
+      return;
+    }
     const item = this.shoppingList.toggleCompleted(id);
     if (item) {
       if (item.completed) {
@@ -1029,12 +1088,14 @@ class App {
   }
 
   adjustQuantity(id, delta) {
+    if (guardReadOnly(this)) return;
     const updated = this.shoppingList.incrementQuantity(id, delta);
     this.ui.renderShoppingList();
     this.updateSuggestions();
   }
 
   addReminderItem(reminder) {
+    if (guardReadOnly(this)) return false;
     if (!reminder) return false;
     const currentItems = this.shoppingList.getAll();
     const targetName = String(reminder.name || '').toLowerCase().trim();
@@ -1109,6 +1170,7 @@ class App {
   }
 
   applyBudgetSwap(swap) {
+    if (guardReadOnly(this)) return false;
     if (!swap?.currentItem?.id || !swap?.replacementProduct) return false;
     const current = this.shoppingList.getAll().find(i => i.id === swap.currentItem.id);
     if (!current) return false;
@@ -1133,6 +1195,7 @@ class App {
   }
 
   addComparisonProduct(product) {
+    if (guardReadOnly(this)) return false;
     if (!product?.name) return false;
     const currentItems = this.shoppingList.getAll();
     const targetName = String(product.name).toLowerCase().trim();
@@ -1234,6 +1297,9 @@ class App {
   }
 
   approveWeeklyPlan() {
+    if (guardReadOnly(this)) {
+      return { addedItems: [], skippedItems: [], failedItems: [] };
+    }
     const lang = this.ui?.currentLanguage || 'en-US';
     const currency = this.ui?.currentCurrency || 'USD';
     const result = this.recommendationEngine.approveWeeklyPlan({ lang, currency });
@@ -1372,6 +1438,7 @@ class App {
   }
 
   clearCompleted() {
+    if (guardReadOnly(this)) return;
     const removedIds = this.shoppingList.clearCompleted();
     if (removedIds.length === 0) return;
 
@@ -1384,6 +1451,7 @@ class App {
   }
 
   clearList() {
+    if (guardReadOnly(this)) return;
     if (this.shoppingList.items.length === 0) return;
     
     if (confirm('Clear entire shopping list?')) {
