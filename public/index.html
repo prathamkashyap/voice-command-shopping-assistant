@@ -48,7 +48,9 @@
         </div>
       </div>
 
-      <nav class="page-nav" aria-label="Workspace pages">
+      <div class="rail-nav-group">
+        <span class="rail-section-label">Workspace</span>
+        <nav class="page-nav" aria-label="Workspace pages">
         <button type="button" class="page-nav-btn active" data-page-target="studio" aria-current="page">
           <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M19 11a7 7 0 0 1-14 0"/></svg>
           <span data-i18n="navStudio">Shopping Studio</span>
@@ -65,7 +67,8 @@
           <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
           <span data-i18n="navDiagnostics">AI &amp; Architecture</span>
         </button>
-      </nav>
+        </nav>
+      </div>
 
       <div class="header-right">
         <div class="rail-tools-row">
@@ -173,23 +176,35 @@
       <!-- PAGE 1: Shopping Studio -->
       <main class="app-main page-view" id="pageStudio" data-page="studio">
         <section class="studio-dashboard" id="studioDashboard" aria-label="Shopping dashboard overview">
-          <button type="button" class="card dash-tile" id="dashBasketBtn">
-            <span class="dash-tile-label" data-i18n="dashBasketLabel">Active Basket</span>
+          <button type="button" class="card dash-tile dash-tile--basket" id="dashBasketBtn">
+            <span class="dash-tile-head">
+              <span class="dash-tile-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-cart"/></svg></span>
+              <span class="dash-tile-label" data-i18n="dashBasketLabel">Active Basket</span>
+            </span>
             <span class="dash-tile-value" id="dashBasketValue">0 items</span>
             <span class="dash-tile-sub" id="dashBasketSub">0 completed</span>
           </button>
-          <button type="button" class="card dash-tile" id="dashSpendBtn">
-            <span class="dash-tile-label" data-i18n="dashSpendLabel">Estimated Spend</span>
+          <button type="button" class="card dash-tile dash-tile--spend" id="dashSpendBtn">
+            <span class="dash-tile-head">
+              <span class="dash-tile-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-chart"/></svg></span>
+              <span class="dash-tile-label" data-i18n="dashSpendLabel">Estimated Spend</span>
+            </span>
             <span class="dash-tile-value" id="dashSpendValue">$0.00</span>
             <span class="dash-tile-sub" id="dashSpendSub">No cap set</span>
           </button>
-          <button type="button" class="card dash-tile" id="dashDealsBtn">
-            <span class="dash-tile-label" data-i18n="dashDealsLabel">Catalog &amp; Deals</span>
+          <button type="button" class="card dash-tile dash-tile--deals" id="dashDealsBtn">
+            <span class="dash-tile-head">
+              <span class="dash-tile-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-sparkles"/></svg></span>
+              <span class="dash-tile-label" data-i18n="dashDealsLabel">Catalog &amp; Deals</span>
+            </span>
             <span class="dash-tile-value" id="dashDealsValue">0 deals</span>
             <span class="dash-tile-sub" id="dashDealsSub" data-i18n="dashBrowseCatalog">Browse catalog</span>
           </button>
-          <button type="button" class="card dash-tile" id="dashRemindersBtn">
-            <span class="dash-tile-label" data-i18n="dashRemindersLabel">Restock &amp; Plan</span>
+          <button type="button" class="card dash-tile dash-tile--reminders" id="dashRemindersBtn">
+            <span class="dash-tile-head">
+              <span class="dash-tile-icon" aria-hidden="true"><svg class="ui-icon"><use href="#icon-list"/></svg></span>
+              <span class="dash-tile-label" data-i18n="dashRemindersLabel">Restock &amp; Plan</span>
+            </span>
             <span class="dash-tile-value" id="dashRemindersValue">0 due</span>
             <span class="dash-tile-sub" id="dashRemindersSub" data-i18n="dashTapToPlan">Tap for 7-day plan</span>
           </button>
@@ -197,6 +212,10 @@
 
         <div class="bento-col bento-col--left">
           <section class="voice-section card" aria-label="Voice input">
+            <div class="voice-console-header">
+              <span class="voice-console-title">Voice &amp; Command Console</span>
+              <span class="voice-console-pill">Local NLP • &lt;1ms</span>
+            </div>
             <div class="voice-hero-row">
               <div class="mic-wrap">
                 <button id="micButton" class="mic-btn" data-status="idle" aria-label="Start voice input">
@@ -544,15 +563,18 @@
           <h3>How the 3-Tier Hybrid Pipeline Works</h3>
           <div class="diag-pipeline-grid">
             <div class="diag-pipeline-step">
-              <strong>1. Phonetic &amp; Hinglish Normalizer</strong>
+              <span class="diag-step-num">01</span>
+              <strong>Phonetic &amp; Hinglish Normalizer</strong>
               <p>Fixes common speech-to-text mishearings (hotels → bottles, pockets → packets) and maps Hinglish staples (doodh, atta, chawal, sabzi) locally.</p>
             </div>
             <div class="diag-pipeline-step">
-              <strong>2. Deterministic Rule Engine (&lt;1ms, $0)</strong>
+              <span class="diag-step-num">02</span>
+              <strong>Deterministic Rule Engine (&lt;1ms, $0)</strong>
               <p>Extracts actions, multi-item clauses, quantities, units, and ₹/USD price filters in-browser with zero API calls.</p>
             </div>
             <div class="diag-pipeline-step">
-              <strong>3. Offline-First Sync &amp; 8-Character Pairing</strong>
+              <span class="diag-step-num">03</span>
+              <strong>Offline-First Sync &amp; 8-Character Pairing</strong>
               <p>Writes persist immediately to IndexedDB outbox, reconcile with Firestore receipts, and link phone ↔ laptop via 8-character pairing codes.</p>
             </div>
           </div>
