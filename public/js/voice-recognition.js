@@ -14,7 +14,9 @@ export class VoiceRecognition {
     onResult,
     onInterimResult,
     onNoSupport,
+    onAutoPause,
     silenceTimeoutMs = 6500,
+    maxSilentRestarts = 3,
     SpeechRecognitionCtor = null,
   }) {
     this.onStart = onStart;
@@ -23,7 +25,9 @@ export class VoiceRecognition {
     this.onResult = onResult;
     this.onInterimResult = onInterimResult;
     this.onNoSupport = onNoSupport;
+    this.onAutoPause = onAutoPause;
     this.silenceTimeoutMs = silenceTimeoutMs;
+    this.maxSilentRestarts = maxSilentRestarts;
     this.SpeechRecognitionCtor = SpeechRecognitionCtor;
 
     this.recognition = null;
@@ -34,6 +38,9 @@ export class VoiceRecognition {
     this.manualStop = false;
     this.destroyed = false;
     this.pausedForSpeech = false;
+    this.lastTranscript = '';
+    this.lastConfidence = null;
+    this._consecutiveNoSpeech = 0;
     this._silenceTimer = null;
     this._restartTimer = null;
 
@@ -54,7 +61,7 @@ export class VoiceRecognition {
     this.recognition.continuous = this.continuousMode;
     this.recognition.interimResults = true;
     this.recognition.lang = 'en-US';
-    this.recognition.maxAlternatives = 1;
+    this.recognition.maxAlternatives = 3;
 
     this.recognition.onstart = () => {
       if (this.destroyed) {
@@ -98,6 +105,13 @@ export class VoiceRecognition {
       switch (event.error) {
         case 'no-speech':
           if (this.continuousMode && !this.manualStop) {
+            this._consecutiveNoSpeech += 1;
+            if (this._consecutiveNoSpeech >= this.maxSilentRestarts) {
+              this.continuousMode = false;
+              this.manualStop = true;
+              this.state = 'idle';
+              this.onAutoPause?.('Paused hands-free listening after extended silence.');
+            }
             return;
           }
           message = 'No speech detected. Please try again.';
@@ -129,15 +143,35 @@ export class VoiceRecognition {
     this.recognition.onresult = (event) => {
       if (this.destroyed || this.state === 'stopping') return;
       this.resetSilenceTimer();
+      this._consecutiveNoSpeech = 0;
 
       let interimTranscript = '';
       let finalTranscript = '';
+      let finalConfidence = null;
+      const alternatives = [];
 
       for (let i = event.resultIndex; i < event.results.length; ++i) {
-        if (event.results[i].isFinal) {
-          finalTranscript += event.results[i][0].transcript;
-        } else {
-          interimTranscript += event.results[i][0].transcript;
+        const result = event.results[i];
+        const primary = result?.[0];
+        if (result?.isFinal) {
+          const chosen = String(primary?.transcript || '').trim();
+          if (chosen) {
+            finalTranscript += (finalTranscript ? ' ' : '') + chosen;
+          }
+          if (typeof primary?.confidence === 'number' && Number.isFinite(primary.confidence)) {
+            finalConfidence = finalConfidence === null ? primary.confidence : Math.min(finalConfidence, primary.confidence);
+          }
+          for (let j = 0; j < (result.length || 0); j += 1) {
+            const alt = result[j];
+            if (alt?.transcript) {
+              alternatives.push({
+                transcript: String(alt.transcript).trim(),
+                confidence: typeof alt.confidence === 'number' ? alt.confidence : null
+              });
+            }
+          }
+        } else if (primary?.transcript) {
+          interimTranscript += primary.transcript;
         }
       }
 
@@ -146,7 +180,9 @@ export class VoiceRecognition {
       }
 
       if (finalTranscript) {
-        this.onResult?.(finalTranscript.trim());
+        this.lastTranscript = finalTranscript.trim();
+        this.lastConfidence = finalConfidence;
+        this.onResult?.(this.lastTranscript, { confidence: finalConfidence, alternatives });
       }
     };
   }
@@ -268,5 +304,18 @@ export class VoiceRecognition {
     if (this.recognition) {
       this.recognition.lang = lang;
     }
+  }
+
+  getTelemetry() {
+    return {
+      state: this.state,
+      isListening: this.isListening,
+      continuousMode: this.continuousMode,
+      isContinuousRestricted: this.isContinuousRestricted,
+      lastTranscript: this.lastTranscript,
+      lastConfidence: this.lastConfidence,
+      consecutiveNoSpeech: this._consecutiveNoSpeech,
+      lang: this.recognition?.lang || 'en-US'
+    };
   }
 }

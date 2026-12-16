@@ -200,3 +200,28 @@ test('pairing modal displays role badge, editor/viewer selector, and closes clea
   await page.locator('#closePairModal').click();
   await expect(page.locator('#pairModal')).not.toHaveClass(/open/);
 });
+
+test('recent command feed records commands and Recipe-to-Cart adds missing ingredients', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('voice_shopping_tts', 'false'));
+  await page.goto('/');
+
+  // Run a text command and verify Recent Commands feed updates
+  await page.locator('#textCommand').fill('add 1 milk');
+  await page.locator('#sendCommand').click();
+  await expect(page.locator('#voiceCommandFeed')).toBeVisible();
+  await expect(page.locator('#voiceCommandFeed .voice-feed-command').first()).toContainText('add 1 milk');
+
+  // Open Catalog & Deals via Recipes chip and verify Recipe-to-Cart section
+  await page.locator('.prompt-chip[data-action="open-recipes"]').click();
+  await expect(page.locator('#pageCatalog')).toBeVisible();
+  await expect(page.locator('#recipeToCartSection')).toBeVisible();
+
+  // Select Masala Chai & Butter Toast (Milk should already be marked In basket)
+  await page.locator('.recipe-tab-btn[data-recipe-id="masala-chai-toast"]').click();
+  await expect(page.locator('.recipe-in-cart-badge').first()).toBeVisible();
+
+  // Add missing ingredients and verify shopping list grows
+  await page.locator('#recipeAddMissingBtn').click();
+  await page.locator('.page-nav-btn[data-page-target="studio"]').click();
+  await expect(page.locator('#listCount')).toHaveText('4');
+});
