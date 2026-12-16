@@ -150,3 +150,35 @@ test('studio dashboard and movable basket stay synced and draggable across pages
   const resetPos = await page.evaluate(() => localStorage.getItem('voice_shopping_basket_pos'));
   expect(resetPos).toBeNull();
 });
+
+test('notification center and weekly offers match basket items and persist read/dismiss state', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('voice_shopping_tts', 'false'));
+  await page.goto('/');
+
+  const command = page.getByRole('textbox', { name: 'Type command' });
+  await command.fill('add milk');
+  await command.press('Enter');
+  await expect(page.locator('.list-item')).toHaveCount(1);
+
+  // Unread notification badge appears
+  await expect(page.locator('#notifBadge')).toBeVisible();
+
+  // Open Notification Center modal
+  await page.locator('#notificationsToggle').click();
+  await expect(page.locator('#notificationsModal')).toHaveClass(/open/);
+  await expect(page.locator('#notificationsList .notification-item').first()).toBeVisible();
+
+  // Mark all read clears unread count
+  await page.locator('#markAllReadBtn').click();
+  await expect(page.locator('#notifBadge')).toBeHidden();
+
+  await page.locator('#closeNotificationsModal').click();
+  await expect(page.locator('#notificationsModal')).not.toHaveClass(/open/);
+
+  // Weekly offers banner & basket match badge on Catalog & Deals
+  await page.locator('#dashDealsBtn').click();
+  await expect(page.locator('#pageCatalog')).toBeVisible();
+  await expect(page.locator('#weeklyOffersBanner')).toBeVisible();
+  await expect(page.locator('#weeklyOffersBanner')).toContainText('Weekly Offers');
+  await expect(page.locator('.catalog-match-badge--on_list').first()).toBeVisible();
+});

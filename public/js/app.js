@@ -3,6 +3,8 @@ import { VoiceRecognition } from './voice-recognition.js';
 import { HybridIntentParser } from './hybrid-parser.js';
 import { ProductCatalog } from './product-catalog.js';
 import { RecommendationEngine } from './recommendation-engine.js';
+import { WeeklyOfferEngine } from './offer-engine.js';
+import { NotificationManager } from './notification-manager.js';
 import { UI } from './ui.js';
 import { syncManager } from './sync-manager.js';
 import { getRuntimeMode, initializeFirebase } from './firebase-bootstrap.js';
@@ -16,6 +18,12 @@ class App {
     this.shoppingList = new ShoppingList(this.syncManager);
     this.productCatalog = new ProductCatalog();
     this.recommendationEngine = new RecommendationEngine(this.shoppingList, this.productCatalog, { syncManager: this.syncManager });
+    this.offerEngine = new WeeklyOfferEngine(this.productCatalog);
+    this.notificationManager = new NotificationManager({
+      shoppingList: this.shoppingList,
+      recommendationEngine: this.recommendationEngine,
+      offerEngine: this.offerEngine
+    });
     this.intentParser = new HybridIntentParser(this.productCatalog, {
       useMockLLM: this.runtimeMode !== 'cloud',
       llmEnabled: true,
@@ -311,6 +319,7 @@ class App {
     // Architecture & Pair Modals
     document.getElementById('archModalToggle')?.addEventListener('click', () => this.ui.toggleArchModal(true));
     document.getElementById('pairDeviceBtn')?.addEventListener('click', () => this.ui.togglePairModal(true));
+    document.getElementById('notificationsToggle')?.addEventListener('click', () => this.ui.toggleNotificationsModal(true));
     document.getElementById('deviceListLink')?.addEventListener('click', () => this.ui.togglePairModal(true));
     // Export Modal toggle
     document.getElementById('exportListBtn')?.addEventListener('click', () => this.ui.toggleExportModal(true));
@@ -318,6 +327,50 @@ class App {
     document.getElementById('closeArchModal')?.addEventListener('click', () => this.ui.toggleArchModal(false));
     document.getElementById('closeExportModal')?.addEventListener('click', () => this.ui.toggleExportModal(false));
     document.getElementById('closePairModal')?.addEventListener('click', () => this.ui.togglePairModal(false));
+    document.getElementById('closeNotificationsModal')?.addEventListener('click', () => this.ui.toggleNotificationsModal(false));
+    document.getElementById('markAllReadBtn')?.addEventListener('click', () => {
+      this.notificationManager.markAllRead({
+        regionCode: this.ui.currentRegion,
+        currencyCode: this.ui.currentCurrency,
+        formatPrice: (usd) => this.ui.formatPrice(usd)
+      });
+      this.ui.renderNotifications();
+      this.ui.updateNotificationBadge();
+      this.ui.showToast('All notifications marked as read', 'info');
+    });
+    document.getElementById('clearNotificationsBtn')?.addEventListener('click', () => {
+      this.notificationManager.clearAll({
+        regionCode: this.ui.currentRegion,
+        currencyCode: this.ui.currentCurrency,
+        formatPrice: (usd) => this.ui.formatPrice(usd)
+      });
+      this.ui.renderNotifications();
+      this.ui.updateNotificationBadge();
+      this.ui.showToast('Notifications cleared', 'info');
+    });
+    document.getElementById('browserNotifToggle')?.addEventListener('change', async (e) => {
+      const checked = Boolean(e.target.checked);
+      if (!checked) {
+        this.notificationManager.setBrowserAlertsEnabled(false);
+        this.ui.renderNotifications();
+        this.ui.showToast('Browser alerts disabled', 'info');
+        return;
+      }
+      const res = await this.notificationManager.requestBrowserPermission();
+      this.ui.renderNotifications();
+      if (res.enabled) {
+        this.ui.showToast('Browser alerts enabled', 'success');
+        this.notificationManager.dispatchBrowserNotifications({
+          regionCode: this.ui.currentRegion,
+          currencyCode: this.ui.currentCurrency,
+          formatPrice: (usd) => this.ui.formatPrice(usd)
+        });
+      } else if (res.permission === 'denied') {
+        this.ui.showToast('Browser notifications are blocked in site settings', 'warning');
+      } else {
+        this.ui.showToast('Browser notifications were not granted', 'info');
+      }
+    });
     document.getElementById('generatePairCodeBtn')?.addEventListener('click', async () => {
       try {
         const res = await this.syncManager.createPairingCode();
@@ -409,6 +462,7 @@ class App {
         this.ui.toggleArchModal(false);
         this.ui.toggleExportModal(false);
         this.ui.togglePairModal(false);
+        this.ui.toggleNotificationsModal(false);
         this.ui.toggleMovableBasket(false);
         this.ui.closeTour();
       }
@@ -716,6 +770,37 @@ class App {
       } else {
         say(this._formatComparisonSpokenSummary(comparison), 'info');
       }
+      return true;
+    }
+
+    if (/^(?:show|open|check)?\s*(?:my\s+)?notifications\b/.test(command)) {
+      const unread = this.notificationManager.getUnreadCount({
+        regionCode: this.ui.currentRegion,
+        currencyCode: this.ui.currentCurrency,
+        formatPrice: (usd) => this.ui.formatPrice(usd)
+      });
+      this.ui.toggleNotificationsModal(true);
+      say(unread > 0 ? `You have ${unread} unread notification${unread === 1 ? '' : 's'}.` : 'You have no unread notifications.', 'info');
+      return true;
+    }
+
+    if (/^(?:show|open|what are)?\s*(?:this week'?s|weekly)?\s*(?:offers|deals)\b/.test(command)) {
+      const matched = this.offerEngine.getMatchedWeeklyOffers({
+        shoppingList: this.shoppingList,
+        recommendationEngine: this.recommendationEngine,
+        regionCode: this.ui.currentRegion
+      });
+      this.ui.catalogDealsOnly = true;
+      const cb = document.getElementById('catalogDealsOnly');
+      if (cb) cb.checked = true;
+      this.ui.setPage('catalog');
+      const matchedCount = matched.matchedOnListCount + matched.matchedRestockCount;
+      say(
+        matchedCount > 0
+          ? `Found ${matched.offers.length} weekly offers, with ${matchedCount} matching your basket or restock list.`
+          : `Showing ${matched.offers.length} weekly offers.`,
+        'info'
+      );
       return true;
     }
 
@@ -1179,6 +1264,12 @@ class App {
     return dismissed;
   }
 
+  addOfferProduct(offer) {
+    const product = offer?.product || offer;
+    if (!product?.name) return false;
+    return this.addComparisonProduct(product);
+  }
+
   updateSuggestions() {
     const lang = this.ui?.currentLanguage || 'en-US';
     const currency = this.ui?.currentCurrency || 'USD';
@@ -1190,6 +1281,12 @@ class App {
     this.recommendationEngine.refreshWeeklyPlanDerivedTotals?.({ lang, currency });
     this.ui.renderWeeklyPlan?.();
     this.ui.renderBudgetInsights?.();
+    this.ui.updateNotificationBadge?.();
+    this.notificationManager?.dispatchBrowserNotifications?.({
+      regionCode: this.ui?.currentRegion,
+      currencyCode: currency,
+      formatPrice: (usd) => this.ui.formatPrice(usd)
+    });
   }
 
   async copyList(format) {
