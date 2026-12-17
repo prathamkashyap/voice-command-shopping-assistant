@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Voice Shopping Assistant • Multi-Page Studio</title>
-  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=3">
-  <link rel="shortcut icon" href="/icons/icon.svg?v=3">
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg?v=4">
+  <link rel="shortcut icon" href="/icons/icon.svg?v=4">
   <link rel="stylesheet" href="/css/styles.css">
   <link rel="manifest" href="/manifest.json">
   <meta name="theme-color" content="#2563EB">
@@ -34,12 +34,19 @@
   </svg>
 
   <div class="app-layout">
-    <!-- Left Navigation Rail (Desktop) / Sticky Top Bar (Mobile) -->
-    <aside class="app-header" aria-label="Workspace navigation and controls">
+    <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+    <!-- Left Navigation Rail (Collapsible via Hamburger) -->
+    <aside class="app-header" id="appSidebar" aria-label="Workspace navigation and controls">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"/>
+          <svg viewBox="0 0 64 64" width="26" height="26" fill="none" aria-hidden="true">
+            <path d="M11 19h5.5l4.5 20.5a3 3 0 0 0 2.9 2.3h20.2a3 3 0 0 0 2.9-2.2L51 24h-7.5" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M18.2 24h5.3" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+            <circle cx="26" cy="49" r="3.6" fill="#FFFFFF"/>
+            <circle cx="42" cy="49" r="3.6" fill="#FFFFFF"/>
+            <rect x="29" y="13" width="9" height="15" rx="4.5" fill="#DBEAFE"/>
+            <path d="M25.5 24.5a8 8 0 0 0 16 0" stroke="#DBEAFE" stroke-width="3.2" stroke-linecap="round"/>
+            <line x1="33.5" y1="32.5" x2="33.5" y2="36.5" stroke="#DBEAFE" stroke-width="3.2" stroke-linecap="round"/>
           </svg>
         </span>
         <div class="brand-text">
@@ -71,6 +78,7 @@
       </div>
 
       <div class="header-right">
+        <span class="rail-section-label rail-tools-label">Workspace Settings</span>
         <div class="rail-tools-row">
           <button id="tourToggle" class="header-action-btn" title="Interactive Guided Tour" aria-label="Guided Tour">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -128,21 +136,39 @@
           </button>
         </div>
 
-        <div class="rail-selects-row">
-          <div class="language-select">
-            <label for="regionSelect" class="rail-select-label" data-i18n="regionLabel">Market Region</label>
+      </div>
+    </aside>
+
+    <!-- Workspace Main Content Area -->
+    <div class="workspace-content">
+      <!-- Top Utility Panel -->
+      <header class="top-utility-bar" aria-label="Workspace toolbar and locale settings">
+        <div class="top-utility-left">
+          <button type="button" id="sidebarToggleBtn" class="header-action-btn sidebar-toggle-btn" aria-label="Toggle navigation sidebar" aria-controls="appSidebar" aria-expanded="true" title="Toggle sidebar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <span class="top-bar-page-title" id="topBarPageTitle">Shopping Studio</span>
+        </div>
+
+        <div class="top-utility-controls">
+          <div class="top-locale-field">
+            <label for="regionSelect" class="top-locale-label" data-i18n="regionLabel">Region</label>
             <select id="regionSelect" title="Market region" aria-label="Market region">
-              <option value="US">US — United States ($)</option>
-              <option value="IN">IN — India (₹)</option>
-              <option value="GB">GB — United Kingdom (£)</option>
-              <option value="FR">FR — France (€)</option>
-              <option value="DE">DE — Germany (€)</option>
-              <option value="JP">JP — Japan (¥)</option>
+              <option value="US">US ($)</option>
+              <option value="IN">IN (₹)</option>
+              <option value="GB">GB (£)</option>
+              <option value="FR">FR (€)</option>
+              <option value="DE">DE (€)</option>
+              <option value="JP">JP (¥)</option>
             </select>
           </div>
 
-          <div class="language-select">
-            <label for="currencySelect" class="rail-select-label" data-i18n="currencyLabel">Display Currency</label>
+          <div class="top-locale-field">
+            <label for="currencySelect" class="top-locale-label" data-i18n="currencyLabel">Currency</label>
             <select id="currencySelect" title="Display currency" aria-label="Display currency">
               <option value="USD">USD ($)</option>
               <option value="INR">INR (₹)</option>
@@ -150,11 +176,11 @@
               <option value="GBP">GBP (£)</option>
               <option value="JPY">JPY (¥)</option>
             </select>
-            <button type="button" id="resetCurrencyBtn" class="btn-link-reset" data-i18n="resetCurrencyBtn" hidden>Reset to region default</button>
+            <button type="button" id="resetCurrencyBtn" class="btn-link-reset" data-i18n="resetCurrencyBtn" hidden>Reset</button>
           </div>
 
-          <div class="language-select">
-            <label for="language" class="rail-select-label" data-i18n="languageLabel">Language</label>
+          <div class="top-locale-field">
+            <label for="language" class="top-locale-label" data-i18n="languageLabel">Language</label>
             <select id="language" title="Speech recognition and UI language" aria-label="Voice and UI language">
               <option value="en-US">EN (US)</option>
               <option value="hi-IN">HI (हिंदी)</option>
@@ -162,17 +188,13 @@
               <option value="ta-IN">TA (தமிழ்)</option>
             </select>
           </div>
-        </div>
 
-        <div class="sync-status" id="syncStatus" title="Firestore real-time sync status">
-          <span class="sync-indicator" aria-hidden="true"></span>
-          <span class="sync-label">Starting…</span>
+          <div class="sync-status" id="syncStatus" title="Firestore real-time sync status">
+            <span class="sync-indicator" aria-hidden="true"></span>
+            <span class="sync-label">Starting…</span>
+          </div>
         </div>
-      </div>
-    </aside>
-
-    <!-- Workspace Main Content Area -->
-    <div class="workspace-content">
+      </header>
       <!-- PAGE 1: Shopping Studio -->
       <main class="app-main page-view" id="pageStudio" data-page="studio">
         <section class="studio-dashboard" id="studioDashboard" aria-label="Shopping dashboard overview">
@@ -335,6 +357,21 @@
             <div class="budget-unpriced-note" id="budgetUnpricedNote" hidden></div>
             <div class="sample-catalog-note" id="sampleCatalogUsdNote" data-i18n="sampleCatalogUsdNote">Sample catalog prices are USD-based estimates converted at the active FX rate.</div>
           </section>
+
+          <section class="replenishment-section card" id="replenishmentSection" hidden aria-label="Replenishment reminders">
+            <div class="replenishment-header">
+              <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-chart"/></svg> <span data-i18n="replenishmentTitle">Replenishment Reminders</span></h3>
+            </div>
+            <div class="replenishment-list" id="replenishmentList"></div>
+          </section>
+
+          <section class="suggestions-section card" id="suggestionsSection" hidden>
+            <div class="suggestions-header">
+              <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-sparkles"/></svg> <span data-i18n="recommendedTitle">Recommended for you</span></h3>
+            </div>
+            <p class="assistant-briefing" id="assistantBriefing" hidden></p>
+            <div class="suggestions-list" id="suggestionsList"></div>
+          </section>
         </div>
 
         <div class="bento-col bento-col--right">
@@ -402,21 +439,6 @@
                 <p class="empty-subtitle" data-i18n="emptySubtitle">Tap the microphone or run a demo case above to see voice commands in action</p>
               </div>
             </div>
-
-            <section class="replenishment-section" id="replenishmentSection" hidden aria-label="Replenishment reminders">
-              <div class="replenishment-header">
-                <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-chart"/></svg> <span data-i18n="replenishmentTitle">Replenishment Reminders</span></h3>
-              </div>
-              <div class="replenishment-list" id="replenishmentList"></div>
-            </section>
-
-            <section class="suggestions-section" id="suggestionsSection" hidden>
-              <div class="suggestions-header">
-                <h3><svg class="section-icon" aria-hidden="true"><use href="#icon-sparkles"/></svg> <span data-i18n="recommendedTitle">Recommended for you</span></h3>
-              </div>
-              <p class="assistant-briefing" id="assistantBriefing" hidden></p>
-              <div class="suggestions-list" id="suggestionsList"></div>
-            </section>
 
             <section class="weekly-plan-section" id="weeklyPlanSection" hidden aria-label="Weekly shopping plan">
               <div class="weekly-plan-header">
@@ -766,16 +788,15 @@
     </div>
   </div>
 
-  <button type="button" id="floatingBasketBtn" class="floating-basket-btn" aria-expanded="false" aria-controls="movableBasketPanel" title="Drag to move or click to open basket">
-    <svg class="floating-basket-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+  <button type="button" id="floatingBasketBtn" class="floating-basket-btn" aria-expanded="false" aria-controls="movableBasketPanel" title="Drag to move or click to open quick basket">
+    <svg class="floating-basket-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
       <path d="M6 6h15l-1.5 9h-12z"/>
       <path d="M6 6L5 3H2"/>
-      <circle cx="9" cy="20" r="1"/>
-      <circle cx="18" cy="20" r="1"/>
+      <circle cx="9" cy="20" r="1.2"/>
+      <circle cx="18" cy="20" r="1.2"/>
     </svg>
     <span class="floating-basket-count" id="floatingBasketCount">0</span>
-    <span class="floating-basket-sep" aria-hidden="true">•</span>
-    <span class="floating-basket-total" id="floatingBasketTotal">$0.00</span>
+    <span class="floating-basket-total sr-only" id="floatingBasketTotal">$0.00</span>
   </button>
 
   <section id="movableBasketPanel" class="movable-basket-panel card" hidden role="dialog" aria-modal="false" aria-label="Movable shopping basket">
@@ -786,18 +807,32 @@
         <span class="count-badge" id="movableBasketCountBadge">0</span>
       </div>
       <div class="movable-basket-header-actions">
-        <button type="button" id="resetBasketPosBtn" class="btn btn-ghost btn-sm" data-i18n="resetPositionBtn" title="Reset basket position">Reset position</button>
+        <button type="button" id="resetBasketPosBtn" class="btn btn-ghost btn-sm" data-i18n="resetPositionBtn" title="Reset basket position">Reset</button>
         <button type="button" id="closeMovableBasketBtn" class="icon-btn" aria-label="Close movable basket">
           <svg class="icon-btn__icon" aria-hidden="true"><use href="#icon-close"/></svg>
         </button>
+      </div>
+    </div>
+    <div class="movable-basket-quickadd">
+      <input type="text" id="movableBasketAddInput" placeholder="Quick add (e.g. 2 milk)…" aria-label="Quick add item to basket">
+      <button type="button" id="movableBasketAddBtn" class="btn btn-primary btn-sm">Add</button>
+    </div>
+    <div class="movable-basket-budget" id="movableBasketBudget" hidden>
+      <div class="movable-basket-budget-meta">
+        <span id="movableBasketBudgetLabel">Budget usage</span>
+        <span id="movableBasketBudgetPct">0%</span>
+      </div>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-bar" id="movableBasketBudgetBar"></div>
       </div>
     </div>
     <div class="movable-basket-body" id="movableBasketItems"></div>
     <div class="movable-basket-footer">
       <div class="movable-basket-summary" id="movableBasketSummary">$0.00</div>
       <div class="movable-basket-footer-actions">
-        <button type="button" id="movableBasketExportBtn" class="btn btn-ghost btn-sm" data-i18n="receiptExportBtn">Receipt / Export</button>
-        <button type="button" id="movableBasketStudioBtn" class="btn btn-primary btn-sm" data-i18n="openStudioBtn">Open Studio</button>
+        <button type="button" id="movableBasketClearDoneBtn" class="btn btn-ghost btn-sm" title="Clear completed items">Clear done</button>
+        <button type="button" id="movableBasketExportBtn" class="btn btn-ghost btn-sm" data-i18n="receiptExportBtn">Export</button>
+        <button type="button" id="movableBasketStudioBtn" class="btn btn-primary btn-sm" data-i18n="openStudioBtn">Studio</button>
       </div>
     </div>
   </section>
@@ -812,9 +847,21 @@
     <div id="tourBackdrop" class="tour-backdrop" aria-hidden="true"></div>
     <div id="tourSpotlight" class="tour-spotlight" aria-hidden="true"></div>
     <section id="tourPopover" class="tour-popover" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+      <div class="tour-sections" role="tablist" aria-label="Tour sections">
+        <button type="button" class="tour-section-btn active" data-tour-section="studio">Studio</button>
+        <button type="button" class="tour-section-btn" data-tour-section="catalog">Catalog</button>
+        <button type="button" class="tour-section-btn" data-tour-section="budget">Budget</button>
+        <button type="button" class="tour-section-btn" data-tour-section="diagnostics">AI</button>
+      </div>
+      <div class="tour-progress-track" aria-hidden="true">
+        <div id="tourProgressFill" class="tour-progress-fill"></div>
+      </div>
       <div class="tour-header">
         <div>
-          <div id="tourStepBadge" class="tour-step-badge">Step 1 of 4</div>
+          <div class="tour-badge-row">
+            <div id="tourStepBadge" class="tour-step-badge">Step 1 of 4</div>
+            <span id="tourXpBadge" class="tour-xp-badge">+25 XP</span>
+          </div>
           <h3 id="tourTitle" class="tour-title">Voice Studio</h3>
         </div>
         <button type="button" id="tourCloseBtn" class="icon-btn" aria-label="Close guided tour">
@@ -822,8 +869,10 @@
         </button>
       </div>
       <p id="tourDesc" class="tour-desc"></p>
+      <p id="tourTip" class="tour-tip" hidden></p>
       <div class="tour-footer">
         <button type="button" id="tourPrevBtn" class="btn btn-ghost btn-sm">Back</button>
+        <div id="tourDots" class="tour-dots" aria-hidden="true"></div>
         <div class="tour-actions">
           <button type="button" id="tourNextBtn" class="btn btn-primary btn-sm">Next</button>
         </div>

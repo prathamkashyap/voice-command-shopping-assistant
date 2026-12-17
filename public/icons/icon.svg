@@ -1,8 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <rect width="64" height="64" rx="16" fill="#2563EB"/>
-  <path d="M18 22h30l-3.4 16.5a2.5 2.5 0 0 1-2.4 2H24.2a2.5 2.5 0 0 1-2.4-2L18 22zm0 0l-2-6h-4" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="25" cy="48" r="3" fill="#FFFFFF"/>
-  <circle cx="41" cy="48" r="3" fill="#FFFFFF"/>
-  <rect x="29" y="13" width="6" height="12" rx="3" fill="#DBEAFE"/>
-  <path d="M25.5 24a6.5 6.5 0 0 0 13 0" fill="none" stroke="#DBEAFE" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Shopping cart handle and basket with open top rim for microphone -->
+  <path d="M11 19h5.5l4.5 20.5a3 3 0 0 0 2.9 2.3h20.2a3 3 0 0 0 2.9-2.2L51 24h-7.5" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18.2 24h5.3" fill="none" stroke="#FFFFFF" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Cart wheels -->
+  <circle cx="26" cy="49" r="3.4" fill="#FFFFFF"/>
+  <circle cx="42" cy="49" r="3.4" fill="#FFFFFF"/>
+  <!-- Cohesive microphone rising cleanly from inside the basket with clear breathing room -->
+  <rect x="29" y="13" width="9" height="15" rx="4.5" fill="#DBEAFE"/>
+  <path d="M25.5 24.5a8 8 0 0 0 16 0" fill="none" stroke="#DBEAFE" stroke-width="3" stroke-linecap="round"/>
+  <line x1="33.5" y1="32.5" x2="33.5" y2="36.5" stroke="#DBEAFE" stroke-width="3" stroke-linecap="round"/>
 </svg>

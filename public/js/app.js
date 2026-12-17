@@ -364,7 +364,39 @@ class App {
         if (sample) this.runDiagnosticTest(sample);
       });
     });
+    const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
+    const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+    const closeMobileSidebar = () => {
+      document.body.classList.remove('sidebar-open');
+      sidebarToggleBtn?.setAttribute('aria-expanded', document.body.classList.contains('sidebar-collapsed') ? 'false' : 'true');
+    };
+    if (localStorage.getItem('voice_shopping_sidebar_collapsed') === 'true' && window.innerWidth >= 960) {
+      document.body.classList.add('sidebar-collapsed');
+      sidebarToggleBtn?.setAttribute('aria-expanded', 'false');
+    }
+    sidebarToggleBtn?.addEventListener('click', () => {
+      if (window.innerWidth < 960) {
+        const isOpen = document.body.classList.toggle('sidebar-open');
+        sidebarToggleBtn.setAttribute('aria-expanded', String(isOpen));
+      } else {
+        const isCollapsed = document.body.classList.toggle('sidebar-collapsed');
+        localStorage.setItem('voice_shopping_sidebar_collapsed', String(isCollapsed));
+        sidebarToggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+      }
+    });
+    sidebarBackdrop?.addEventListener('click', closeMobileSidebar);
+    document.querySelectorAll('.page-nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (window.innerWidth < 960) closeMobileSidebar();
+      });
+    });
+
     document.getElementById('tourToggle')?.addEventListener('click', () => this.ui.openTour());
+    document.querySelectorAll('.tour-section-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.ui.switchTourSection(btn.dataset.tourSection || 'studio');
+      });
+    });
     document.getElementById('tourCloseBtn')?.addEventListener('click', () => this.ui.closeTour());
     document.getElementById('tourBackdrop')?.addEventListener('click', () => this.ui.closeTour());
     document.getElementById('tourPrevBtn')?.addEventListener('click', () => {
@@ -526,6 +558,18 @@ class App {
       } else if (e.key.toLowerCase() === 'v') {
         e.preventDefault();
         this.toggleVoiceInput();
+      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !document.getElementById('tourOverlay')?.hidden) {
+        e.preventDefault();
+        const len = (this.ui._tourSteps || []).length;
+        if (e.key === 'ArrowRight') {
+          if ((this.ui._tourIndex || 0) < len - 1) {
+            this.ui._tourIndex += 1;
+            this.ui.renderTourStep();
+          }
+        } else {
+          this.ui._tourIndex = Math.max(0, (this.ui._tourIndex || 0) - 1);
+          this.ui.renderTourStep();
+        }
       } else if (e.key === 'Escape') {
         this.ui.toggleInspector(false);
         this.ui.toggleArchModal(false);
@@ -571,6 +615,20 @@ class App {
     document.getElementById('movableBasketStudioBtn')?.addEventListener('click', () => {
       this.ui.toggleMovableBasket(false);
       this.ui.setPage('studio');
+    });
+    document.getElementById('movableBasketClearDoneBtn')?.addEventListener('click', () => {
+      this.clearCompleted();
+    });
+    const runQuickAdd = () => {
+      const input = document.getElementById('movableBasketAddInput');
+      const val = input?.value?.trim();
+      if (!val) return;
+      input.value = '';
+      this.processCommand(val.toLowerCase().startsWith('add ') ? val : `add ${val}`, { source: 'text' });
+    };
+    document.getElementById('movableBasketAddBtn')?.addEventListener('click', runQuickAdd);
+    document.getElementById('movableBasketAddInput')?.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') runQuickAdd();
     });
   }
 

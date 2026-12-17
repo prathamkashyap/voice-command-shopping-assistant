@@ -913,35 +913,149 @@ export class UI {
   }
 
 
-  openTour() {
+  _getTourSteps(section = "studio") {
+    const tours = {
+      studio: [
+        {
+          page: "studio",
+          selector: ".voice-section",
+          title: "Voice & Text Command Studio",
+          desc: "Tap the microphone to speak naturally, type multi-item commands, or tap a quick command chip below.",
+          tip: "Try saying: 'Add 2 bottles of milk and 3 apples'"
+        },
+        {
+          page: "studio",
+          selector: ".budget-summary-card",
+          title: "Live Total & Spending Cap",
+          desc: "Tracks your estimated cart total, checked-off progress, and optional budget cap with near-limit alerts.",
+          tip: "Tip: Set a cap here to unlock cheaper swap suggestions."
+        },
+        {
+          page: "studio",
+          selector: ".list-section",
+          title: "Categorized List & Actions",
+          desc: "Filter by category or keyword, adjust quantities, generate a 7-day Weekly Plan, or export your receipt.",
+          tip: "Shortcut: Press / anytime to jump straight to item search."
+        },
+        {
+          page: "studio",
+          selector: "#inspectorToggle",
+          title: "NLP & AI Intent Inspector",
+          desc: "Inspect how the local deterministic parser, mock clause splitter, or Cloud LLM classifies every command.",
+          tip: "Zero-cost mode parses common commands in <1ms offline."
+        }
+      ],
+      catalog: [
+        {
+          page: "catalog",
+          selector: "#pageCatalog .page-banner",
+          title: "Catalog Search & Filters",
+          desc: "Search across verified products by name, brand, or category. Toggle Deals only or Organic only to narrow results.",
+          tip: "Switch Market Region in the top bar for local prices."
+        },
+        {
+          page: "catalog",
+          selector: "#catalogBasketBar",
+          title: "Live Basket Summary Bar",
+          desc: "See your running item count and estimated total while browsing without leaving the catalog.",
+          tip: "Click View Basket to jump right back to Shopping Studio."
+        },
+        {
+          page: "catalog",
+          selector: "#recipeToCartSection",
+          title: "Recipe-to-Cart Builder",
+          desc: "Pick a recipe, adjust servings, and add only the missing ingredients straight to your shopping list.",
+          tip: "Items already in your basket are automatically highlighted."
+        },
+        {
+          page: "catalog",
+          selector: "#catalogGrid",
+          title: "One-Tap Add & Steppers",
+          desc: "Add products with one tap, compare deal badges, and adjust quantities directly inside each card.",
+          tip: "Matched deals highlight items already on your list."
+        }
+      ],
+      budget: [
+        {
+          page: "budget",
+          selector: "#pageBudget .insights-kpi-grid",
+          title: "Spending KPIs at a Glance",
+          desc: "Monitor your estimated basket total, active spending cap, remaining headroom, and item count together.",
+          tip: "Unpriced items are clearly flagged and never treated as free."
+        },
+        {
+          page: "budget",
+          selector: "#pageBudget .page-banner",
+          title: "Budget Overview Header",
+          desc: "Track how your spending changes across regions and currencies using live or cached FX rates.",
+          tip: "Update your Display Currency anytime in the top panel."
+        },
+        {
+          page: "budget",
+          selector: "#categoryBreakdownList",
+          title: "Spend by Category",
+          desc: "Visual breakdown bars show which aisles make up the biggest share of your shopping trip.",
+          tip: "Use this to spot where a quick swap saves the most."
+        },
+        {
+          page: "budget",
+          selector: "#floatingBasketBtn",
+          title: "Compact Floating Basket",
+          desc: "Drag this compact cart button anywhere on screen and tap it for quick add, budget usage, and clear-done actions.",
+          tip: "Use Reset inside the basket panel to snap it back."
+        }
+      ],
+      diagnostics: [
+        {
+          page: "diagnostics",
+          selector: "#diagTestInput",
+          title: "Live NLP Phrase Tester",
+          desc: "Type any English, Hinglish, or phonetic phrase to test how the normalizer cleans it before parsing.",
+          tip: "Click any sample button below to run instant test cases."
+        },
+        {
+          page: "diagnostics",
+          selector: "#pageDiagnostics .diag-metrics-grid",
+          title: "Parser Telemetry Metrics",
+          desc: "Inspect the active engine tier, detected action, parse latency, and confidence score for every command.",
+          tip: "Local rules typically complete in under 1 millisecond."
+        },
+        {
+          page: "diagnostics",
+          selector: "#pageDiagnostics .diag-json-wrap",
+          title: "Structured Intent AST",
+          desc: "View the exact JSON output produced by the hybrid parser, including items, quantities, units, and filters.",
+          tip: "This schema keeps local rules and Cloud LLM interchangeable."
+        },
+        {
+          page: "diagnostics",
+          selector: "#pageDiagnostics .diag-pipeline-grid",
+          title: "3-Tier Hybrid Pipeline",
+          desc: "Follow how input flows from phonetic normalization to local rules and offline-first multi-device sync.",
+          tip: "Pair phone and laptop anytime with an 8-character code."
+        }
+      ]
+    };
+    return tours[section] || tours.studio;
+  }
+
+  switchTourSection(section = "studio") {
+    const valid = ["studio", "catalog", "budget", "diagnostics"];
+    this._tourSection = valid.includes(section) ? section : "studio";
+    this._tourSteps = this._getTourSteps(this._tourSection);
+    this._tourIndex = 0;
+    this.renderTourStep();
+  }
+
+  openTour(section = null) {
     const overlay = document.getElementById("tourOverlay");
     if (!overlay) return;
-    this._tourSteps = [
-      {
-        page: "studio",
-        selector: ".voice-section",
-        title: "Voice & Text Command Studio",
-        desc: "Tap the microphone to speak naturally, type multi-item commands, or tap a quick command chip below."
-      },
-      {
-        page: "studio",
-        selector: ".budget-summary-card",
-        title: "Live Total & Spending Cap",
-        desc: "Tracks your estimated cart total, checked-off progress, and optional budget cap with near-limit alerts."
-      },
-      {
-        page: "studio",
-        selector: ".list-section",
-        title: "Categorized List & Recommendations",
-        desc: "Filter by category or keyword, adjust quantities, export to Markdown/CSV, and add smart suggestions."
-      },
-      {
-        page: "studio",
-        selector: "#inspectorToggle",
-        title: "NLP & AI Intent Inspector",
-        desc: "Inspect how the local deterministic parser, mock clause splitter, or Cloud LLM classifies every command."
-      }
-    ];
+    const valid = ["studio", "catalog", "budget", "diagnostics"];
+    const startSection = (section && valid.includes(section))
+      ? section
+      : (valid.includes(this.activePage) ? this.activePage : "studio");
+    this._tourSection = startSection;
+    this._tourSteps = this._getTourSteps(startSection);
     this._tourIndex = 0;
     this._tourPrevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     document.body.style.overflow = "hidden";
@@ -1022,22 +1136,62 @@ export class UI {
     spotlight.style.width = `${width}px`;
     spotlight.style.height = `${height}px`;
 
-    const popRect = popover.getBoundingClientRect?.() || { width: 350, height: 180 };
-    const popW = popRect.width > 0 ? popRect.width : Math.min(350, vw - 32);
-    const popH = popRect.height > 0 ? popRect.height : 180;
-    const gap = 12;
+    const popRect = popover.getBoundingClientRect?.() || { width: 360, height: 240 };
+    const popW = popRect.width > 0 ? popRect.width : Math.min(360, vw - 32);
+    const popH = popRect.height > 0 ? popRect.height : 240;
+    const gap = 16;
+    const margin = 12;
 
-    let popTop;
-    if (top + height + gap + popH <= vh - 12) {
-      popTop = top + height + gap;
-    } else if (top - gap - popH >= 12) {
-      popTop = top - gap - popH;
-    } else {
-      popTop = Math.max(12, Math.min(vh - popH - 12, top + 12));
-    }
-    const popLeft = Math.min(Math.max(16, left), Math.max(16, vw - popW - 16));
-    popover.style.top = `${Math.round(popTop)}px`;
-    popover.style.left = `${Math.round(popLeft)}px`;
+    // Score candidate placements so popover NEVER hides the spotlighted section
+    const candidates = [
+      // Right of target (best for left-column cards like Voice Console)
+      {
+        side: "right",
+        left: left + width + gap,
+        top: Math.max(margin, Math.min(vh - popH - margin, top + Math.min(24, Math.max(0, (height - popH) / 2)))),
+        fits: left + width + gap + popW <= vw - margin
+      },
+      // Left of target (best for right-column cards like Shopping List)
+      {
+        side: "left",
+        left: left - gap - popW,
+        top: Math.max(margin, Math.min(vh - popH - margin, top + Math.min(24, Math.max(0, (height - popH) / 2)))),
+        fits: left - gap - popW >= margin
+      },
+      // Below target
+      {
+        side: "bottom",
+        left: Math.min(Math.max(margin, left), Math.max(margin, vw - popW - margin)),
+        top: top + height + gap,
+        fits: top + height + gap + popH <= vh - margin
+      },
+      // Above target
+      {
+        side: "top",
+        left: Math.min(Math.max(margin, left), Math.max(margin, vw - popW - margin)),
+        top: top - gap - popH,
+        fits: top - gap - popH >= margin
+      }
+    ];
+
+    const chosen = candidates.find(c => c.fits) || (() => {
+      // Fallback: pick whichever side has the most open space without covering target center
+      const spaces = {
+        right: vw - (left + width),
+        left: left,
+        bottom: vh - (top + height),
+        top: top
+      };
+      const bestSide = Object.entries(spaces).sort((a, b) => b[1] - a[1])[0][0];
+      const match = candidates.find(c => c.side === bestSide) || candidates[0];
+      return {
+        left: Math.min(Math.max(margin, match.left), Math.max(margin, vw - popW - margin)),
+        top: Math.min(Math.max(margin, match.top), Math.max(margin, vh - popH - margin))
+      };
+    })();
+
+    popover.style.top = `${Math.round(chosen.top)}px`;
+    popover.style.left = `${Math.round(chosen.left)}px`;
   }
 
   renderTourStep() {
@@ -1048,14 +1202,41 @@ export class UI {
       this.setPage(step.page);
     }
     const badge = document.getElementById("tourStepBadge");
+    const xpBadge = document.getElementById("tourXpBadge");
+    const progressFill = document.getElementById("tourProgressFill");
     const title = document.getElementById("tourTitle");
     const desc = document.getElementById("tourDesc");
+    const tipEl = document.getElementById("tourTip");
+    const dotsEl = document.getElementById("tourDots");
     const prevBtn = document.getElementById("tourPrevBtn");
     const nextBtn = document.getElementById("tourNextBtn");
 
-    if (badge) badge.textContent = `Step ${this._tourIndex + 1} of ${steps.length}`;
+    const stepNum = this._tourIndex + 1;
+    const pct = steps.length > 0 ? Math.round((stepNum / steps.length) * 100) : 0;
+    if (badge) badge.textContent = `Step ${stepNum} of ${steps.length}`;
+    if (xpBadge) xpBadge.textContent = `${stepNum * 25} / ${steps.length * 25} XP`;
+    if (progressFill) progressFill.style.width = `${pct}%`;
     if (title) title.textContent = step.title;
     if (desc) desc.textContent = step.desc;
+    if (tipEl) {
+      if (step.tip) {
+        tipEl.hidden = false;
+        tipEl.textContent = step.tip;
+      } else {
+        tipEl.hidden = true;
+        tipEl.textContent = "";
+      }
+    }
+    if (dotsEl) {
+      dotsEl.innerHTML = steps.map((_, idx) =>
+        `<span class="tour-dot${idx === this._tourIndex ? " is-active" : (idx < this._tourIndex ? " is-done" : "")}"></span>`
+      ).join("");
+    }
+    document.querySelectorAll(".tour-section-btn").forEach((btn) => {
+      const isCurrent = btn.dataset.tourSection === (this._tourSection || "studio");
+      btn.classList.toggle("active", isCurrent);
+      btn.setAttribute("aria-selected", String(isCurrent));
+    });
     if (prevBtn) prevBtn.hidden = this._tourIndex === 0;
     if (nextBtn) nextBtn.textContent = this._tourIndex >= steps.length - 1 ? "Finish" : "Next";
 
@@ -1673,9 +1854,9 @@ export class UI {
     const formatted = formatCurrencyAmount(cap.amount, cap.currency, { regionCode: originRegion });
     el.hidden = false;
     el.textContent = formatMessage('budgetOriginNote', {
-      amount: formatted,
-      currency: cap.currency,
+      native: formatted,
       region: originRegion,
+      source: this._fxMeta?.source || 'FX',
     }, this.currentLanguage);
   }
 
@@ -1716,6 +1897,16 @@ export class UI {
     document.querySelectorAll('.page-view').forEach((view) => {
       view.hidden = view.dataset.page !== this.activePage;
     });
+    const topTitle = document.getElementById('topBarPageTitle');
+    if (topTitle) {
+      const titleMap = {
+        studio: translate('navStudio', this.currentLanguage) || 'Shopping Studio',
+        catalog: translate('navCatalog', this.currentLanguage) || 'Catalog & Deals',
+        budget: translate('navBudget', this.currentLanguage) || 'Budget & Insights',
+        diagnostics: translate('navDiagnostics', this.currentLanguage) || 'AI & Architecture',
+      };
+      topTitle.textContent = titleMap[this.activePage] || 'Shopping Studio';
+    }
     if (this.activePage === 'catalog') this.renderCatalogPage();
     if (this.activePage === 'budget') this.renderBudgetInsights();
   }
@@ -2464,6 +2655,30 @@ export class UI {
     if (badgeEl) badgeEl.textContent = String(totalItems);
     if (summaryEl) {
       summaryEl.textContent = `${formattedTotal} • ${completedCount}/${totalItems} ${translate('itemsCompletedLabel', this.currentLanguage)}`;
+    }
+    const clearDoneBtn = document.getElementById('movableBasketClearDoneBtn');
+    if (clearDoneBtn) {
+      clearDoneBtn.disabled = completedCount === 0;
+    }
+    const budgetWrap = document.getElementById('movableBasketBudget');
+    const budgetBar = document.getElementById('movableBasketBudgetBar');
+    const budgetPctEl = document.getElementById('movableBasketBudgetPct');
+    const budgetLabelEl = document.getElementById('movableBasketBudgetLabel');
+    if (budgetWrap && budgetBar && budgetPctEl) {
+      const capUsd = summary?.rawBudgetCapUsd ?? null;
+      if (capUsd !== null && Number.isFinite(capUsd) && capUsd > 0) {
+        const pct = Math.min(100, Math.round((estimatedTotal / capUsd) * 100));
+        budgetWrap.hidden = false;
+        budgetBar.style.width = `${pct}%`;
+        budgetBar.classList.toggle('is-over', summary.status === 'over_budget');
+        budgetBar.classList.toggle('is-warning', summary.status === 'near_limit');
+        budgetPctEl.textContent = `${pct}%`;
+        if (budgetLabelEl) {
+          budgetLabelEl.textContent = `Budget: ${this.formatPrice(estimatedTotal)} / ${this.formatPrice(capUsd)}`;
+        }
+      } else {
+        budgetWrap.hidden = true;
+      }
     }
 
     if (!itemsEl) return;
